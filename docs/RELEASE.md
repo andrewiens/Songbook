@@ -1,9 +1,0 @@
-# Veröffentlichung im Nextcloud App Store
-
-Das Paket trägt die App-ID `songbook`. Version und unterstützte Nextcloud- und PHP-Versionen stehen in `appinfo/info.xml`. Für einen Release die Versionsangaben in den App-Metadaten, `package.json` und `package-lock.json` abgleichen und die vorgesehene Version auf einer frischen Nextcloud sowie als Upgrade testen.
-
-1. Die App-ID im [Nextcloud App Store](https://apps.nextcloud.com/developer) registrieren. Zur Registrierung gehört ein von Nextcloud ausgestelltes Zertifikat für diese ID. Den privaten Schlüssel außerhalb des Repositorys verwahren. [Registrierung und Zertifikatsanfrage](https://nextcloudappstore.readthedocs.io/en/stable/developer.html)
-2. In einem sauberen Git-Checkout die gesperrten Abhängigkeiten installieren, die Tests aus der [README](../README.md) ausführen und das Frontend bauen. Mit `python3 scripts/build-dev-archive.py` das unsignierte Archiv erzeugen. Das darin enthaltene Verzeichnis `songbook/` in ein leeres Arbeitsverzeichnis entpacken.
-3. Das entpackte App-Verzeichnis mit `occ integrity:sign-app`, dem App-Zertifikat und dem zugehörigen privaten Schlüssel signieren. Die erzeugte `appinfo/signature.json` gehört ins endgültige Archiv. Das signierte Verzeichnis erneut als `.tar.gz` packen. [Nextcloud Code Signing](https://docs.nextcloud.com/server/stable/developer_manual/app_publishing_maintenance/code_signing.html)
-4. Das fertige Archiv als Release unter einer dauerhaften öffentlichen HTTPS-Adresse bereitstellen. Die Archivbytes mit dem App-Schlüssel und SHA-512 signieren. Download-Adresse und Base64-kodierte Signatur im Store einreichen. Die lokale SHA-256-Prüfsumme dient nur zum Abgleich einer Kopie. [Release-API](https://nextcloudappstore.readthedocs.io/en/stable/api/restapi.html)
-5. Installation und Update des veröffentlichten Pakets über den Store auf einer Testinstanz prüfen.

@@ -1,12 +1,12 @@
 # Lieder transponieren
 
-Ab **0.5.4-dev** besitzt jedes Liedblatt den Button **Transponieren**: in der Bibliothek, der Editorvorschau und in Setlisten. Im Auftrittsmodus befinden sich die Transponierung und die Schriftgröße gemeinsam im aufklappbaren Menü **Anzeige** im Header. Auch Empfänger eines öffentlichen Ansichtslinks können die Anzeige transponieren.
+Die Schaltfläche **Transponieren** steht in der Bibliothek, der Editorvorschau und in Setlisten am Liedblatt. Im [Auftrittsmodus](AUFTRITT.md) befinden sich die Transposition und die Schriftgröße im Menü **Anzeige**. Auch mit einem öffentlichen Ansichtslink lässt sich die eigene Anzeige transponieren.
 
 1. Das Liedblatt öffnen und **Transponieren** aufklappen; im Auftrittsmodus stattdessen **Anzeige** im Header wählen.
 2. Wenn das Lied eine erkennbare `{key: …}`-Angabe enthält, unter **Zieltonart** eine der zwölf Tonstufen wählen. Dur oder Moll bleibt erhalten.
 3. Alternativ mit **− / +** jeweils einen Halbton tiefer oder höher transponieren. Das funktioniert auch ohne Tonartangabe. „HT“ steht für Halbtonschritte; möglich sind −11 bis +11.
-4. **Vorzeichen** wählt automatisch passende Kreuze/Bs oder erzwingt eine Schreibweise.
-5. **Originaltonart** stellt die ursprünglichen Akkordnamen exakt wieder her.
+4. Unter **Vorzeichen** zwischen automatischer Auswahl, Kreuzen und ♭-Zeichen wählen.
+5. **Originaltonart** setzt die Halbtonverschiebung auf null zurück.
 
 **Notation der Datei** bestimmt die Bedeutung der ursprünglichen Akkordnamen. Standard ist **International (B / B♭)**: B entspricht dem deutschen H. In **Deutsch (H / B)** bedeutet H den natürlichen Ton und B dessen Erniedrigung. Bei deutschen Lieddateien diese Einstellung vor der Transposition wählen. H wird auch in der internationalen Einstellung als Alias für B erkannt. Die Notationswahl ist keine automatische Tonarterkennung.
 

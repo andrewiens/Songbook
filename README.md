@@ -2,15 +2,17 @@
 
 Mit Songbook verwaltet eine Band ihre ChordPro-Lieder in einem gemeinsamen Nextcloud-Ordner. Mitglieder können Lieder bearbeiten, Akkorde für die eigene Ansicht transponieren und Setlisten mit Notizen für den Auftritt zusammenstellen. Liedtexte bleiben als Dateien in Nextcloud. Für den Zugriff gelten die aktuellen Ordner- und Dateirechte.
 
-**Kompatibilität:** Nextcloud 35 und PHP 8.3–8.5. Dieser Entwicklungsstand ist als unsigniertes Testpaket baubar.
+Songbook 0.5.5-rc.1 unterstützt Nextcloud 35 und PHP 8.3–8.5. Der Quellcode steht unter [AGPL-3.0-or-later](LICENSE).
 
 ## Songbook verwenden
 
-1. Einen Ordner in Nextcloud Files anlegen und für die Band freigeben. In Songbook unter **Bibliothekseinstellungen** diesen Ordner auswählen.
-2. Unter **Lieder** ChordPro-Dateien importieren oder neue Lieder anlegen. Das [Liedblatt und der Editor](docs/PHASE3.md) zeigen Akkorde über dem Text. [Transponieren](docs/TRANSPOSITION.md) ändert nur die Anzeige.
-3. Eine [Setliste](docs/PHASE4.md) zusammenstellen und **Auftritt starten** wählen. Im [Auftrittsmodus](docs/PHASE5.md) lassen sich Schriftgröße und Liedfolge direkt bedienen.
+Das [GitHub-Wiki](https://github.com/andrewiens/Songbook/wiki) enthält das vollständige Handbuch.
 
-Ein öffentlicher **Ansichtslink** macht die gespeicherte Setliste und ihre enthaltenen Liedblätter zugänglich. Ein **Bearbeitungslink** erlaubt zusätzlich, weitere lesbare und teilbare Lieder aus der gesamten zugehörigen Bibliothek auszuwählen, der Liste hinzuzufügen und anschließend zu lesen. Wer den Link hat, kann ihn verwenden, bis er abläuft oder widerrufen wird. [Bibliothek einrichten](docs/PHASE2.md) · [Setlisten teilen](docs/SHARING.md)
+1. Einen Ordner in Nextcloud Dateien für die Band freigeben und ihn in den **Bibliothekseinstellungen** von Songbook verbinden.
+2. Unter **Lieder** ChordPro-Dateien importieren oder neue Lieder anlegen. [Bibliothek und Liededitor](docs/BIBLIOTHEK.md)
+3. Eine Setliste zusammenstellen und **Auftritt starten** wählen. [Setlisten](docs/SETLISTEN.md) · [Auftrittsmodus](docs/AUFTRITT.md) · [Transposition](docs/TRANSPOSITION.md)
+
+Ein **Ansichtslink** öffnet die gespeicherte Setliste und ihre Liedblätter ohne Anmeldung. Ein **Bearbeitungslink** erlaubt zusätzlich, die Setliste zu ändern und weitere lesbare, teilbare Lieder aus ihrer Bibliothek hinzuzufügen. [Setlisten teilen](docs/SHARING.md) · [Installation und Administration](docs/ADMINISTRATION.md)
 
 ## Lokal entwickeln
 
@@ -56,6 +58,10 @@ python3 tests/integration/test_setlists.py
 python3 tests/integration/test_shares.py
 ```
 
-Nach dem Frontend-Build erzeugt `python3 scripts/build-dev-archive.py` aus dem Git-Checkout ein unsigniertes App-Archiv mit SHA-256-Prüfsumme in `dist/`. Für die Veröffentlichung im Nextcloud App Store siehe [Release-Anleitung](docs/RELEASE.md).
+Nach dem Frontend-Build erzeugt `python3 scripts/build-dev-archive.py` ein unsigniertes App-Archiv mit SHA-256-Prüfsumme in `dist/`. Das Archiv enthält die Lizenzhinweise der gebündelten Abhängigkeiten und das [Changelog](CHANGELOG.md).
 
-[API](docs/API.md) · [Architektur](docs/ARCHITECTURE.md) · [Abhängigkeiten und Lizenzen](docs/DEPENDENCIES.md) · [AGPL-3.0-or-later](LICENSE)
+Für eine Veröffentlichung die App-ID `songbook` mit einem Nextcloud-Zertifikat registrieren. Das entpackte App-Verzeichnis mit `occ integrity:sign-app` signieren, erneut als `.tar.gz` packen und unter einer öffentlichen HTTPS-Adresse bereitstellen. Im App Store die Download-Adresse zusammen mit der SHA-512-Signatur des fertigen Archivs einreichen. [App-Store-Leitfaden](https://nextcloudappstore.readthedocs.io/en/stable/developer.html#publishing-apps-on-the-app-store) · [Nextcloud Code Signing](https://docs.nextcloud.com/server/stable/developer_manual/app_publishing_maintenance/code_signing.html)
+
+## Beiträge und Fehler melden
+
+Fehler und Vorschläge können im [Issue-Tracker](https://github.com/andrewiens/Songbook/issues) gemeldet werden. Bei Beiträgen zu Repositories der Nextcloud-Organisation gelten deren Vorgaben zur Offenlegung von KI-Unterstützung im Pull Request und zum `Assisted-by`-Trailer in Commits. Die Überarbeitung dieser Dokumentation wurde mit Codex unterstützt. [Nextcloud-KI-Richtlinie](https://github.com/nextcloud/.github/blob/master/AI_POLICY.md)

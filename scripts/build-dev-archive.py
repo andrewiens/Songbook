@@ -25,7 +25,7 @@ def main() -> None:
         ["git", "ls-files", "-z", "--", "lib", "templates"], cwd=root,
     ).decode("utf-8").split("\0")
     files = {name: root / name for name in tracked if name.endswith(".php")}
-    for name in ("appinfo/info.xml", "appinfo/routes.php", "img/app.svg", "LICENSE"):
+    for name in ("appinfo/info.xml", "appinfo/routes.php", "img/app.svg", "LICENSE", "CHANGELOG.md"):
         files[name] = root / name
     # Vite empties .build before writing. The top-level js/css directories
     # are convenience copies for the dev server and may contain older builds.
