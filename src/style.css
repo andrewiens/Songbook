@@ -228,6 +228,9 @@ dialog.songbook-performance-dialog { position: fixed; inset: 0; width: 100vw; he
 .songbook-performance-font { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .songbook-performance-font strong { margin-inline-end: auto; }
 .songbook-performance-font output { font-variant-numeric: tabular-nums; }
+.songbook-performance-columns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--color-border); }
+.songbook-performance-columns strong { margin-inline-end: auto; }
+.songbook-performance-columns button[aria-pressed="true"] { background: var(--color-primary-element-light); color: var(--color-primary-element-light-text); border-color: var(--color-primary-element); }
 .songbook-performance-display .songbook-transpose { margin: 16px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; }
 .songbook-performance-display .songbook-transpose > strong { align-self: center; margin-inline-end: auto; }
 .songbook-performance-dialog .songbook-performance button { --button-size: 48px; min-height: 48px; min-width: 48px; }
@@ -258,6 +261,12 @@ dialog.songbook-performance-dialog { position: fixed; inset: 0; width: 100vw; he
 .songbook-performance-reader { position: relative; display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .songbook-performance-sheet { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 24px clamp(16px, 5vw, 80px) max(72px, calc(64px + env(safe-area-inset-bottom))); }
 .songbook-performance .songbook-sheet { font-size: var(--songbook-stage-font, 24px); max-width: 1300px; margin-inline: auto; }
+.songbook-performance .songbook-sheet-two-columns { column-count: 2; column-gap: 2em; column-fill: balance; }
+.songbook-performance .songbook-sheet-two-columns > header,
+.songbook-performance .songbook-sheet-two-columns > footer { column-span: all; }
+.songbook-performance .songbook-sheet-two-columns > .songbook-sheet-line,
+.songbook-performance .songbook-sheet-two-columns > .songbook-sheet-literal { break-inside: avoid; }
+.songbook-performance .songbook-sheet-two-columns > .songbook-sheet-section { break-inside: avoid; break-after: avoid; }
 .songbook-performance .songbook-sheet h2 { font-size: 1.45em; }
 .songbook-performance .songbook-sheet-section { font-size: .9em; }
 .songbook-performance .songbook-sheet-details, .songbook-performance .songbook-sheet-footer { font-size: .75em; }

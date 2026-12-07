@@ -46,6 +46,26 @@ beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); fullElement = null;
 afterEach(() => { wrapper?.unmount(); vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('performance reading view', () => {
+  it('switches columns in the display menu and retains the preference across songs and reopening', async () => {
+    localStorage.setItem('songbook.performance.columns', 'invalid')
+    await open(); await click('Anzeige')
+    const selected = () => document.querySelector('.songbook-performance-columns [aria-pressed="true"]')?.textContent?.trim()
+    expect(selected()).toBe('Eine Spalte')
+    expect(document.querySelector('.songbook-sheet-two-columns')).toBeNull()
+    await click('Zwei Spalten')
+    expect(selected()).toBe('Zwei Spalten')
+    expect(document.querySelector('.songbook-sheet-two-columns')).not.toBeNull()
+    expect(localStorage.getItem('songbook.performance.columns')).toBe('2')
+    await click('Nächstes Lied')
+    expect(document.querySelector('.songbook-sheet-two-columns')).not.toBeNull()
+    wrapper.unmount(); await open(); await click('Anzeige')
+    expect(selected()).toBe('Zwei Spalten')
+    expect(document.querySelector('.songbook-sheet-two-columns')).not.toBeNull()
+    await click('Eine Spalte')
+    expect(document.querySelector('.songbook-sheet-two-columns')).toBeNull()
+    expect(localStorage.getItem('songbook.performance.columns')).toBe('1')
+    expect(saveSetlist).not.toHaveBeenCalled(); expect(saveSharedSetlist).not.toHaveBeenCalled()
+  })
   it('retains a separate display transposition per occurrence during the performance', async () => {
     await open()
     const toggle = document.querySelector<HTMLButtonElement>('.songbook-performance-display-toggle')!
@@ -264,13 +284,17 @@ describe('performance reading view', () => {
     wrapper.unmount(); await open(); await click('Anzeige')
     expect(document.querySelector('output')!.textContent).toBe('16 px')
   })
-  it('keeps reading and font controls usable when preference storage is blocked', async () => {
+  it('keeps reading and display controls usable when preference storage is blocked', async () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError') })
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError') })
     await open(); await click('Anzeige')
     expect(document.querySelector('output')!.textContent).toBe('24 px')
     await click('Schrift vergrößern')
     expect(document.querySelector('output')!.textContent).toBe('26 px')
+    await click('Zwei Spalten')
+    expect(document.querySelector('.songbook-sheet-two-columns')).not.toBeNull()
+    await click('Eine Spalte')
+    expect(document.querySelector('.songbook-sheet-two-columns')).toBeNull()
     expect(document.querySelector('.songbook-sheet')).not.toBeNull()
   })
   it('retries a failed setlist request and handles a now empty list', async () => {

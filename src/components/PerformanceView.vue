@@ -53,6 +53,16 @@ function readFontSize(): number {
   return 24
 }
 const fontSize = ref(readFontSize())
+const columnsKey = 'songbook.performance.columns'
+function readColumns(): 1 | 2 {
+  try { if (localStorage.getItem(columnsKey) === '2') return 2 } catch { /* A blocked preference store must not prevent reading songs. */ }
+  return 1
+}
+const columns = ref(readColumns())
+function changeColumns(value: 1 | 2): void {
+  columns.value = value
+  try { localStorage.setItem(columnsKey, String(value)) } catch { /* In-memory preference still works. */ }
+}
 const current = computed(() => setlist.value?.items[index.value])
 const count = computed(() => setlist.value?.items.length ?? 0)
 const currentTitle = computed(() => song.value?.title || current.value?.song?.title || 'Lied nicht verfügbar')
@@ -345,6 +355,25 @@ onBeforeUnmount(() => {
                 A+
               </NcButton>
             </div>
+            <div
+              class="songbook-performance-columns"
+              role="group"
+              aria-label="Spaltendarstellung"
+            >
+              <strong>Darstellung</strong>
+              <NcButton
+                :aria-pressed="columns === 1"
+                @click="changeColumns(1)"
+              >
+                Eine Spalte
+              </NcButton>
+              <NcButton
+                :aria-pressed="columns === 2"
+                @click="changeColumns(2)"
+              >
+                Zwei Spalten
+              </NcButton>
+            </div>
             <div ref="displayControls" />
           </section>
         </header>
@@ -543,6 +572,7 @@ onBeforeUnmount(() => {
                 </div>
                 <SongSheet
                   v-else-if="song"
+                  :class="{ 'songbook-sheet-two-columns': columns === 2 }"
                   :song-id="song.id"
                   :controls-target="displayControls"
                   :transposition="transpositions[current.id]"

@@ -10,6 +10,7 @@ Die Erweiterung ab **0.5.2** verlegt die Liedauswahl in eine aufklappbare Naviga
 | Vollbildanzeige | Bildschirmfüllender Lesedialog und optionale Browser-Fullscreen-API mit Fehler-/Fallbackanzeige |
 | Liednavigation | Vorheriges/nächstes Lied, direkte Positionswahl, Pfeiltasten und aktuelle Position |
 | Schriftgröße | 16–40 px, browserbezogene Präferenz, weiterhin korrekt verankerte Akkorde |
+| Spaltendarstellung | Eine oder zwei Spalten im Anzeigemenü, browserbezogene Präferenz; Titel und Liedinformationen über die gesamte Breite |
 | Touch-Bedienung | Schaltflächen mindestens 48 × 48 px, ohne erforderliche Hover-Aktionen |
 | Gezielte Bearbeitung | Hintergrundeditoren inaktiv; Ergänzen und Sortieren nur über die Liednavigation mit Änderungsrecht; Start mit gespeichertem Stand |
 | Online-Fehlerfälle | Aktuelle Rechteprüfung je Abruf, klarer Fehler statt veralteter Liedanzeige, erneutes Laden und Überspringen |
@@ -21,7 +22,7 @@ Die Erweiterung ab **0.5.2** verlegt die Liedauswahl in eine aufklappbare Naviga
 3. Optional eine bestimmte Liedposition in der Vorschau auswählen.
 4. **Auftritt starten** öffnet diese Position in einer großen Leseansicht. Ohne Auswahl beginnt sie beim ersten Lied.
 5. Die dezenten **Blätterpfeile unten mittig** wechseln die Position; am Computer funktionieren außerhalb der Liedliste auch die entsprechenden Tastaturpfeile. **Liedliste** oben links klappt die Navigation auf. Ein Klick auf einen Eintrag springt direkt zur gewählten Position. Das aktuelle Lied ist markiert; wiederholte Lieder behalten ihre eigene Nummer und Notiz. Auf schmalen Displays schließt die Liste nach der Auswahl automatisch. Die Anzeige „Position 2 / 8“ im Header zeigt den Fortschritt.
-6. **Anzeige** im Header klappt das Menü für Schriftgröße und Transponierung auf und wieder zu. Es ist anfangs geschlossen, damit das Liedblatt mehr Platz hat, und funktioniert auch im Vollbild. **A− / A+** ändern die Schriftgröße von 16 bis 40 Pixeln. Diese Einstellung bleibt in diesem Browser gespeichert. Text und Akkorde skalieren zusammen; ihre Zuordnung bleibt erhalten. Zuklappen behält die gewählten Einstellungen bei.
+6. **Anzeige** im Header klappt das Menü für Schriftgröße, Spaltendarstellung und Transponierung auf und wieder zu. Es ist anfangs geschlossen, damit das Liedblatt mehr Platz hat, und funktioniert auch im Vollbild. **A− / A+** ändern die Schriftgröße von 16 bis 40 Pixeln. **Eine Spalte / Zwei Spalten** schaltet die Darstellung um. Bei zwei Spalten liest du zuerst die linke Spalte von oben nach unten, danach die rechte. Titel und Liedinformationen stehen über beiden Spalten; Akkorde und die zugehörige Textzeile bleiben zusammen. Schriftgröße und Spaltendarstellung bleiben in diesem Browser gespeichert. Text und Akkorde skalieren zusammen; ihre Zuordnung bleibt erhalten. Zuklappen behält die gewählten Einstellungen bei.
 7. **Vollbild** blendet zusätzlich die Browseroberfläche aus, sofern der Browser diese Funktion erlaubt. Andernfalls bleibt die große Leseansicht verfügbar.
 8. **Auftritt beenden** kehrt zur Setliste zurück. Escape schließt zuerst das aufgeklappte Anzeige-Menü oder die Liedliste und anschließend die Auftrittsansicht; Browser-Vollbild kann je nach Browser einen zusätzlichen Escape-Schritt benötigen.
 
@@ -39,7 +40,7 @@ Die Reihenfolge und Notizen werden beim Start erneut geladen. Um Änderungen and
 
 Die App benötigt eine Verbindung zur Nextcloud. Bei Ladefehlern oder fehlenden Rechten wird kein vorheriges Lied als Ersatz angezeigt. Du kannst erneut laden oder zur nächsten Position wechseln. Bereits angezeigte Inhalte werden bei einem späteren Rechteentzug nicht aus der Ferne aus dem Browser entfernt; die nächste Serveranfrage prüft die Rechte erneut.
 
-Gespeichert wird nur die Schriftgrößenpräferenz. Es gibt keinen Offline-Modus, keine PWA-Installation und keine lokale Sicherung der Setliste. Browser-Vollbild und Schriftvergrößerung sind keine Offline-Funktionen.
+Gespeichert werden nur die Präferenzen für Schriftgröße und Spaltendarstellung. Es gibt keinen Offline-Modus, keine PWA-Installation und keine lokale Sicherung der Setliste. Browser-Vollbild und Schriftvergrößerung sind keine Offline-Funktionen.
 
 ## Geräte und Prüfstand
 
