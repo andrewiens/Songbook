@@ -236,8 +236,11 @@ dialog.songbook-performance-dialog { position: fixed; inset: 0; width: 100vw; he
 .songbook-performance-dialog .songbook-performance button { --button-size: 48px; min-height: 48px; min-width: 48px; }
 .songbook-performance-body { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; position: relative; }
 .songbook-performance-menu { flex: 0 0 280px; width: 280px; box-sizing: border-box; min-height: 0; display: flex; flex-direction: column; padding: 12px; background: var(--color-main-background); border-inline-end: 1px solid var(--color-border); }
-.songbook-performance-menu-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; flex-shrink: 0; padding-inline-start: 8px; }
-.songbook-performance-menu-sort-toggle { grid-column: 1 / -1; }
+.songbook-performance-menu-heading { position: relative; display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-inline-start: 8px; }
+.songbook-performance-menu-options { flex-shrink: 0; }
+.songbook-performance-menu-options-popover { position: absolute; inset-block-start: 100%; inset-inline: 0; z-index: 3; padding: 6px; border: 1px solid var(--color-border); border-radius: var(--border-radius-large); background: var(--color-main-background); box-shadow: 0 8px 24px #0003; }
+.songbook-performance-menu-sort-toggle { width: 100%; }
+.songbook-performance-menu-close { margin-inline-start: auto; }
 .songbook-performance-menu h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .songbook-performance-menu-content { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px; margin-top: 12px; }
 .songbook-performance-menu-items { margin: 0; padding: 0; list-style: none; }

@@ -18,6 +18,8 @@ const sheetArea = ref<HTMLElement>()
 const songMenu = ref<HTMLElement>()
 const itemList = ref<HTMLOListElement>()
 const menuOpen = ref(false)
+const menuOptions = ref<HTMLElement>()
+const menuOptionsOpen = ref(false)
 const displayControls = ref<HTMLElement>()
 const displayOpen = ref(false)
 const compactMenu = ref(false)
@@ -77,7 +79,7 @@ let active = true
 
 function syncMenuLayout(): void { compactMenu.value = compactQuery?.matches ?? false }
 function focusMenuToggle(): void { screen.value?.querySelector<HTMLButtonElement>('.songbook-performance-menu-toggle')?.focus() }
-function closeMenu(): void { menuOpen.value = false; adding.value = false; sorting.value = false; focusMenuToggle() }
+function closeMenu(): void { menuOptionsOpen.value = false; menuOpen.value = false; adding.value = false; sorting.value = false; focusMenuToggle() }
 async function toggleMenu(): Promise<void> {
   if (menuOpen.value) { closeMenu(); return }
   displayOpen.value = false
@@ -90,6 +92,22 @@ async function chooseSong(position: number): Promise<void> {
   if (compactMenu.value) closeMenu()
   await showSong(position)
 }
+function closeMenuOptions(): void {
+  menuOptionsOpen.value = false
+  menuOptions.value?.querySelector<HTMLButtonElement>('.songbook-performance-menu-options-toggle')?.focus()
+}
+async function openMenuOptions(): Promise<void> {
+  menuOptionsOpen.value = true
+  await nextTick()
+  menuOptions.value?.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]:not(:disabled)')?.focus()
+}
+function dismissMenuOptions(event: Event): void {
+  if (menuOptionsOpen.value && event.target instanceof Node && !menuOptions.value?.contains(event.target)) menuOptionsOpen.value = false
+}
+function toggleSorting(): void {
+  sorting.value = !sorting.value; adding.value = false
+  closeMenuOptions()
+}
 function focusDisplayToggle(): void { screen.value?.querySelector<HTMLButtonElement>('.songbook-performance-display-toggle')?.focus() }
 function closeDisplay(): void { displayOpen.value = false; focusDisplayToggle() }
 function toggleDisplay(): void {
@@ -98,7 +116,7 @@ function toggleDisplay(): void {
   displayOpen.value = true
   focusDisplayToggle()
 }
-function cancelDialog(): void { if (displayOpen.value) closeDisplay(); else if (menuOpen.value) closeMenu(); else void close() }
+function cancelDialog(): void { if (menuOptionsOpen.value) closeMenuOptions(); else if (displayOpen.value) closeDisplay(); else if (menuOpen.value) closeMenu(); else void close() }
 watch([menuOpen, index], async () => {
   if (!menuOpen.value) return
   await nextTick()
@@ -140,7 +158,7 @@ async function load(preserve = false): Promise<void> {
   listRequest?.abort(); request?.abort()
   const pending = listRequest = new AbortController()
   setlistLoading.value = true; loading.value = true; listError.value = ''; songError.value = ''
-  changeError.value = ''; changeNotice.value = ''; adding.value = false; sorting.value = false
+  changeError.value = ''; changeNotice.value = ''; adding.value = false; sorting.value = false; menuOptionsOpen.value = false
   song.value = undefined; setlist.value = undefined
   try {
     const result = props.publicToken ? await openSharedSetlist(props.publicToken, pending.signal) : await openSetlist(props.setlistId, pending.signal)
@@ -219,6 +237,7 @@ async function close(): Promise<void> {
 }
 function keyboard(event: KeyboardEvent): void {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return
+  if (event.key === 'Escape' && menuOptionsOpen.value) { event.preventDefault(); closeMenuOptions(); return }
   if (event.key === 'Escape' && displayOpen.value) { event.preventDefault(); closeDisplay(); return }
   if (event.key === 'Escape' && menuOpen.value) { event.preventDefault(); closeMenu(); return }
   if (event.key === 'Escape' && !fullscreen.value) { event.preventDefault(); void close(); return }
@@ -261,6 +280,8 @@ onBeforeUnmount(() => {
         ref="screen"
         class="songbook-performance"
         :style="{ '--songbook-stage-font': `${fontSize}px` }"
+        @click.capture="dismissMenuOptions"
+        @focusin="dismissMenuOptions"
       >
         <header class="songbook-performance-header">
           <div class="songbook-performance-heading">
@@ -387,10 +408,63 @@ onBeforeUnmount(() => {
           >
             <header class="songbook-performance-menu-heading">
               <h2>Liedliste</h2>
+              <div
+                v-if="setlist?.canEdit"
+                ref="menuOptions"
+                class="songbook-performance-menu-options"
+                @keydown.down.stop.prevent="openMenuOptions"
+                @keydown.up.stop.prevent="openMenuOptions"
+              >
+                <NcButton
+                  class="songbook-performance-arrow songbook-performance-menu-options-toggle"
+                  aria-label="Liedlistenoptionen"
+                  title="Liedlistenoptionen"
+                  aria-haspopup="menu"
+                  aria-controls="songbook-performance-menu-options"
+                  :aria-expanded="menuOptionsOpen"
+                  @click="menuOptionsOpen ? closeMenuOptions() : openMenuOptions()"
+                >
+                  <svg
+                    width="22"
+                    height="22"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 2-.5 2-1.6.9-2-.5-3 5.2 1.5 1.4v2l-1.5 1.4 3 5.2 2-.5 1.6.9.5 2h6l.5-2 1.6-.9 2 .5 3-5.2-1.5-1.4v-2l1.5-1.4-3-5.2-2 .5-1.6-.9L15 2Z" />
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="3"
+                    />
+                  </svg>
+                </NcButton>
+                <div
+                  v-if="menuOptionsOpen"
+                  id="songbook-performance-menu-options"
+                  class="songbook-performance-menu-options-popover"
+                  role="menu"
+                  aria-label="Liedlistenoptionen"
+                >
+                  <NcButton
+                    class="songbook-performance-menu-sort-toggle"
+                    role="menuitemcheckbox"
+                    :disabled="!editable || count < 2"
+                    :aria-checked="sorting"
+                    @click="toggleSorting"
+                  >
+                    {{ sorting ? 'Reihenfolge fertig' : 'Reihenfolge ändern' }}
+                  </NcButton>
+                </div>
+              </div>
               <NcButton
                 aria-label="Liedliste schließen"
                 title="Liedliste schließen"
-                class="songbook-performance-arrow"
+                class="songbook-performance-arrow songbook-performance-menu-close"
                 @click="closeMenu"
               >
                 <svg
@@ -402,15 +476,6 @@ onBeforeUnmount(() => {
                   stroke-width="2"
                   aria-hidden="true"
                 ><path d="m14 5-7 7 7 7" /></svg>
-              </NcButton>
-              <NcButton
-                v-if="setlist?.canEdit"
-                class="songbook-performance-menu-sort-toggle"
-                :disabled="!editable || count < 2"
-                :aria-pressed="sorting"
-                @click="sorting = !sorting; adding = false"
-              >
-                {{ sorting ? 'Reihenfolge fertig' : 'Reihenfolge ändern' }}
               </NcButton>
             </header>
             <div class="songbook-performance-menu-content">
