@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PerformanceView from '../../src/components/PerformanceView.vue'
 import { LibraryApiError, listSongs, openSong } from '../../src/services/libraryApi'
 import { openSetlist, saveSetlist, type Setlist } from '../../src/services/setlistApi'
@@ -36,16 +36,52 @@ override(window, 'matchMedia', { value: () => ({ matches: compactLayout, addEven
 afterAll(() => { for (const [object, key, descriptor] of overrides.reverse()) { if (descriptor) Object.defineProperty(object, key, descriptor); else Reflect.deleteProperty(object, key) } })
 async function click(label: string): Promise<void> {
   const element = [...document.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === label || button.textContent?.trim() === label)!
-  element.click(); await flushPromises()
+  // Vue Test Utils timestamps the click after newly mounted menu listeners.
+  await new DOMWrapper(element).trigger('click'); await flushPromises()
 }
 async function open(startItemId?: number): Promise<void> {
   wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, startItemId } })
   await flushPromises()
 }
 beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); fullElement = null; fullscreenAvailable = true; compactLayout = false; vi.mocked(openSetlist).mockResolvedValue(setlist); vi.mocked(openSong).mockResolvedValue(song) })
-afterEach(() => { wrapper?.unmount(); vi.restoreAllMocks(); document.body.innerHTML = '' })
+afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('performance reading view', () => {
+  it('switches chord display between columns and transposition and remembers it across songs and reopening', async () => {
+    localStorage.setItem('songbook.performance.chordDisplay', 'invalid')
+    vi.mocked(openSong).mockResolvedValue({ ...song, content: '{key: G}\nÜber[G]all [D/F#]Musik [Em7]hier' })
+    await open(); await click('Anzeige')
+    const select = () => document.querySelector<HTMLSelectElement>('#songbook-performance-chord-display')!
+    const change = async (value: string) => { select().value = value; select().dispatchEvent(new Event('change', { bubbles: true })); await flushPromises() }
+    const chords = () => [...document.querySelectorAll('.songbook-performance-sheet .songbook-sheet-chord')].map(part => part.textContent?.trim()).filter(Boolean)
+    const panel = document.querySelector('.songbook-performance-display')!
+    expect([...panel.querySelectorAll('.songbook-performance-columns, .songbook-performance-chord-display, .songbook-transpose')].map(element => element.className)).toEqual([
+      'songbook-performance-columns', 'songbook-performance-chord-display', 'songbook-transpose',
+    ])
+    expect([...select().options].map(option => option.text)).toEqual(['Akkord Darstellung', 'Nashville Number System', 'Nur Text anzeigen'])
+    expect(select().value).toBe('chords')
+    expect(chords()).toEqual(['G', 'D/F#', 'Em7'])
+    await change('nashville')
+    expect(chords()).toEqual(['1', '5/7', '6m⁷'])
+    await click('Einen Halbton höher')
+    expect(chords()).toEqual(['1', '5/7', '6m⁷'])
+    await click('Nächstes Lied')
+    expect(select().value).toBe('nashville')
+    expect(chords()).toEqual(['1', '5/7', '6m⁷'])
+    wrapper.unmount(); await open(); await click('Anzeige')
+    expect(select().value).toBe('nashville')
+    expect(chords()).toEqual(['1', '5/7', '6m⁷'])
+    await click('Zwei Spalten'); await change('lyrics')
+    expect(chords()).toEqual([])
+    expect(document.querySelector('.songbook-sheet-two-columns .songbook-sheet-lyrics-only')?.textContent).toBe('Überall Musik hier')
+    await click('Nächstes Lied')
+    expect(chords()).toEqual([])
+    expect(localStorage.getItem('songbook.performance.chordDisplay')).toBe('lyrics')
+    await change('chords')
+    expect(chords()).toEqual(['G', 'D/F#', 'Em7'])
+    expect(localStorage.getItem('songbook.performance.chordDisplay')).toBe('chords')
+    expect(saveSetlist).not.toHaveBeenCalled(); expect(saveSharedSetlist).not.toHaveBeenCalled()
+  })
   it('switches columns in the display menu and retains the preference across songs and reopening', async () => {
     localStorage.setItem('songbook.performance.columns', 'invalid')
     await open(); await click('Anzeige')
@@ -140,21 +176,44 @@ describe('performance reading view', () => {
     expect(document.querySelector('[aria-current="true"]')?.getAttribute('aria-label')).toBe('Position 1: Abendklang')
   })
   it('adds library songs for guest editors and saves through the public grant', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const token = 'a'.repeat(64)
     const newSong = { ...song, id: 8, title: 'Neuer Morgen' }
     vi.mocked(openSharedSetlist).mockResolvedValue({ ...setlist, canEdit: true })
     vi.mocked(openSharedSong).mockResolvedValue(song)
-    vi.mocked(listSharedSongs).mockResolvedValue({ songs: [newSong], warnings: [] })
+    vi.mocked(listSharedSongs).mockResolvedValue({ songs: [song, newSong], warnings: [] })
     vi.mocked(saveSharedSetlist).mockResolvedValue({ ...setlist, canEdit: true, revision: 4, items: [...setlist.items, { id: 12, songId: 8, position: 2, notes: '', song: newSong }] })
     wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, publicToken: token } }); await flushPromises()
-    await click('Liedliste umschalten'); await click('Lied hinzufügen'); await click('Neuer Morgen hinzufügen')
+    await click('Liedliste umschalten'); await click('Lied hinzufügen')
+    expect(document.activeElement).toBe(document.querySelector('.songbook-song-picker'))
+    expect(document.activeElement).not.toBe(document.querySelector('input[type="search"]'))
+    const choice = (title: string) => document.querySelector(`[aria-label="${title} hinzufügen"]`)!
+    expect(choice(song.title).querySelector('[aria-label="Bereits in der Setliste"]')).not.toBeNull()
+    expect(choice(newSong.title).querySelector('[aria-label="Bereits in der Setliste"]')).toBeNull()
+    expect(document.querySelector('.songbook-performance-toast')?.textContent?.trim()).toBe('')
+    await click('Neuer Morgen hinzufügen')
     expect(listSharedSongs).toHaveBeenCalledWith(token, expect.any(AbortSignal))
     expect(listSongs).not.toHaveBeenCalled(); expect(saveSetlist).not.toHaveBeenCalled()
     expect(saveSharedSetlist).toHaveBeenCalledWith(token, 3, 'Freitag', [{ id: 10, songId: 7, notes: 'Intro' }, { id: 11, songId: 7, notes: 'Zugabe' }, { songId: 8, notes: '' }])
     expect(document.body.textContent).toContain('Position 1 / 3')
     expect(document.body.textContent).toContain('hinzugefügt und gespeichert')
+    expect(choice(newSong.title).querySelector('[aria-label="Bereits in der Setliste"]')).not.toBeNull()
+    expect(document.querySelector('.songbook-performance-toast')?.textContent).toContain('„Neuer Morgen“ hinzugefügt')
+    expect(document.querySelector('.songbook-performance-menu-feedback')).toBeNull()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(document.querySelector('.songbook-performance-toast')?.textContent?.trim()).toBe('')
     await click('Liedliste anzeigen')
     expect(document.querySelector('[aria-label="Position 3: Neuer Morgen"]')).not.toBeNull()
+  })
+  it('does not mark a song as included or announce success when adding fails', async () => {
+    const newSong = { ...song, id: 8, title: 'Neuer Morgen' }
+    vi.mocked(openSetlist).mockResolvedValue({ ...setlist, canEdit: true })
+    vi.mocked(listSongs).mockResolvedValue({ songs: [newSong], warnings: [] })
+    vi.mocked(saveSetlist).mockRejectedValue(new LibraryApiError(409))
+    await open(); await click('Liedliste umschalten'); await click('Lied hinzufügen'); await click('Neuer Morgen hinzufügen')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('inzwischen geändert')
+    expect(document.querySelector('.songbook-picker-included')).toBeNull()
+    expect(document.querySelector('.songbook-performance-toast')?.textContent?.trim()).toBe('')
   })
   it('requires a refresh after a conflict without replacing the current order', async () => {
     vi.mocked(openSetlist).mockResolvedValue({ ...setlist, canEdit: true })
@@ -299,6 +358,11 @@ describe('performance reading view', () => {
     expect(document.querySelector('.songbook-sheet-two-columns')).not.toBeNull()
     await click('Eine Spalte')
     expect(document.querySelector('.songbook-sheet-two-columns')).toBeNull()
+    const chordDisplay = document.querySelector<HTMLSelectElement>('#songbook-performance-chord-display')!
+    expect(chordDisplay.value).toBe('chords')
+    chordDisplay.value = 'lyrics'; chordDisplay.dispatchEvent(new Event('change', { bubbles: true })); await flushPromises()
+    expect(document.querySelector('.songbook-sheet-chord')).toBeNull()
+    expect(document.querySelector('.songbook-sheet-lyrics-only')?.textContent).toBe('Test')
     expect(document.querySelector('.songbook-sheet')).not.toBeNull()
   })
   it('retries a failed setlist request and handles a now empty list', async () => {

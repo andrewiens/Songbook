@@ -3,8 +3,8 @@
 import { computed, ref, useId, watch } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { parseChordPro } from '../chordpro/parse'
-import { keyName, originalTransposition, parseKey, shiftedKey, transposeSheet, type Transposition } from '../chordpro/transpose'
-const props = defineProps<{ content: string; filename?: string; songId?: number; transposition?: Transposition; controlsTarget?: HTMLElement }>()
+import { chordNamesSheet, keyName, nashvilleSheet, originalTransposition, parseKey, shiftedKey, transposeSheet, type ChordDisplay, type Transposition } from '../chordpro/transpose'
+const props = defineProps<{ content: string; filename?: string; songId?: number; transposition?: Transposition; controlsTarget?: HTMLElement; chordDisplay?: ChordDisplay }>()
 const emit = defineEmits<{ 'update:transposition': [value: Transposition] }>()
 const local = ref(originalTransposition())
 const settings = computed(() => props.transposition ?? local.value)
@@ -16,8 +16,11 @@ function update(value: Partial<Transposition>): void {
 }
 watch(() => props.songId, () => { local.value = originalTransposition() })
 const original = computed(() => parseChordPro(props.content, props.filename || 'Neues Lied'))
-const result = computed(() => transposeSheet(original.value, settings.value))
-const sheet = computed(() => result.value.sheet)
+const chordNames = computed(() => props.chordDisplay === 'chords' ? chordNamesSheet(original.value, settings.value) : undefined)
+const result = computed(() => transposeSheet(chordNames.value?.sheet ?? original.value, settings.value))
+const nashville = computed(() => props.chordDisplay === 'nashville' ? nashvilleSheet(result.value.sheet, settings.value.notation) : undefined)
+const sheet = computed(() => nashville.value ?? result.value.sheet)
+const lines = computed(() => props.chordDisplay === 'lyrics' ? sheet.value.lines.filter(line => line.kind !== 'instrumental' && line.kind !== 'literal') : sheet.value.lines)
 const sourceKey = computed(() => original.value.metadata.key?.map(value => parseKey(value, settings.value.notation)).find(value => value !== undefined))
 const targetKey = computed(() => sourceKey.value ? shiftedKey(sourceKey.value, settings.value.semitones) : undefined)
 const keys = computed(() => Array.from({ length: 12 }, (_, pitch) => ({ pitch, name: keyName({ pitch, minor: sourceKey.value?.minor ?? false }, settings.value.notation, settings.value.accidentals === 'auto' ? undefined : settings.value.accidentals) })))
@@ -148,9 +151,23 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
       <p class="songbook-sheet-details">
         {{ details }}
       </p>
+      <p
+        v-if="chordDisplay === 'nashville' && !nashville"
+        class="songbook-sheet-details"
+        role="status"
+      >
+        Für Nashville-Zahlen ist eine Tonart im Lied erforderlich. Die Akkordnamen bleiben sichtbar.
+      </p>
+      <p
+        v-if="chordNames?.missingKey"
+        class="songbook-sheet-details"
+        role="status"
+      >
+        Für die Umrechnung der Nashville-Zahlen ist eine Tonart im Lied erforderlich. Die Zahlen bleiben sichtbar.
+      </p>
     </header>
     <template
-      v-for="line in sheet.lines"
+      v-for="line in lines"
       :key="line.number"
     >
       <div
@@ -168,6 +185,13 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
         v-else-if="line.kind === 'literal'"
         class="songbook-sheet-literal"
       >{{ line.text }}</pre>
+      <div
+        v-else-if="chordDisplay === 'lyrics'"
+        class="songbook-sheet-line songbook-sheet-lyrics-only"
+        :class="{ 'songbook-sheet-chorus': line.chorus }"
+        :data-line="line.number"
+        v-text="line.text"
+      />
       <div
         v-else
         class="songbook-sheet-line"

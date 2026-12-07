@@ -10,6 +10,16 @@ Ab **0.5.4-dev** besitzt jedes Liedblatt den Button **Transponieren**: in der Bi
 
 **Notation der Datei** bestimmt die Bedeutung der ursprünglichen Akkordnamen. Standard ist **International (B / B♭)**: B entspricht dem deutschen H. In **Deutsch (H / B)** bedeutet H den natürlichen Ton und B dessen Erniedrigung. Bei deutschen Lieddateien diese Einstellung vor der Transposition wählen. H wird auch in der internationalen Einstellung als Alias für B erkannt. Die Notationswahl ist keine automatische Tonarterkennung.
 
+## Akkorddarstellung im Auftrittsmodus
+
+Unter **Anzeige** steht zwischen **Darstellung** und **Transponieren** die Auswahlliste **Akkorddarstellung**:
+
+- **Akkord Darstellung** zeigt die Akkordnamen einschließlich der gewählten Transposition. Auch Nashville-Zahlen in der Datei werden anhand der Liedtonart umgerechnet, etwa `[1]` → A und `[4/1]` → D/A in A-Dur. Fehlt die Tonart, bleiben die Zahlen mit einem Hinweis sichtbar. Die Quelldatei bleibt unverändert.
+- **Nashville Number System** zeigt Grund- und Basstöne als Zahlen relativ zur Liedtonart, zum Beispiel G → 1 und D/F# → 5/7 in G-Dur. Akkorderweiterungen bleiben erhalten; ihre Ziffern werden zur Unterscheidung hochgestellt. Bei Moll wird von der parallelen Durtonart gezählt (Am → 6m in A-Moll), wie in der [Nashville-Konvention für Mollstücke](https://nnscharts.com/learn/minor-songs). Chromatische Zwischentöne werden als ♭2, ♭3, ♯4, ♭6 und ♭7 geschrieben. Fehlt eine erkennbare Tonart, bleiben die Akkordnamen mit einem Hinweis sichtbar. Bereits vorhandene Zahlen und unbekannte Zeichen bleiben unverändert.
+- **Nur Text anzeigen** zeigt den Liedtext ohne Akkorde, Akkordzeilen oder Tabulaturen. Abschnittsüberschriften und Liedinformationen bleiben sichtbar.
+
+Die Auswahl bleibt beim Liedwechsel und beim erneuten Öffnen des Auftritts auf demselben Gerät erhalten. Sie verändert weder die Quelldatei noch die gespeicherte Setliste. Bei einer Transposition bleiben Nashville-Zahlen gleich; die angezeigte Tonart wird aktualisiert.
+
 ## Verhalten
 
 Grundtöne und Basstöne von Slash-Akkorden werden gemeinsam verschoben, zum Beispiel G → A, D/F# → E/G# und Cmaj7 → Dmaj7 bei +2 Halbtönen. Akkorderweiterungen wie maj7, sus4, add9 oder 7(b9) bleiben erhalten. Unterstützt werden außerdem Unicode-Vorzeichen sowie gebräuchliche Notennamen wie Cis, Es und As. Benachbarte Akkorde und Taktzeichen behalten ihre Reihenfolge.
@@ -20,6 +30,6 @@ Im geöffneten Auftritt bleibt die Auswahl je Setlistenposition im Arbeitsspeich
 
 ## Unterstützte Grenzen
 
-Unbekannte Akkordsymbole bleiben sichtbar und werden bei aktiver Transposition als unverändert genannt. Kommentare, unformatierte Angaben, Tabulaturen sowie relative Nashville-/römische Akkordnotation werden nicht umgerechnet. Die Anzeige weist bei unveränderten Tabulaturen/unformatierten Angaben darauf hin. Das Original wird nicht aus dem Darstellungsbaum neu erzeugt.
+Unbekannte Akkordsymbole bleiben sichtbar und werden bei aktiver Transposition als unverändert genannt. Kommentare, unformatierte Angaben, Tabulaturen und römische Akkordnotation werden nicht umgerechnet. Nashville-Zahlen bleiben im Nashville-Modus relativ; im Auftrittsmodus unter **Akkord Darstellung** werden sie zuerst in Akkordnamen umgerechnet und dann transponiert. Die Anzeige weist bei unveränderten Tabulaturen/unformatierten Angaben darauf hin. Das Original wird nicht aus dem Darstellungsbaum neu erzeugt.
 
 Grundlage für Notationssysteme und Halbtonschritte: [ChordPro-Notationen und Transposition](https://chordpro.org/chordpro/using-chordpro/). Der lokale Parser unterstützt eine bewusst begrenzte Teilmenge der [ChordPro-Akkordnotation](https://chordpro.org/chordpro/chordpro-chords/); es wird nicht die vollständige ChordPro-Referenzimplementierung eingebunden.

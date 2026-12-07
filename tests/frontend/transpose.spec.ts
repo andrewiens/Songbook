@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest'
 import { parseChordPro } from '../../src/chordpro/parse'
-import { originalTransposition, parseKey, transposeChord, transposeSheet } from '../../src/chordpro/transpose'
+import { chordFromNashville, chordNamesSheet, nashvilleChord, nashvilleSheet, originalTransposition, parseKey, transposeChord, transposeSheet } from '../../src/chordpro/transpose'
 
 describe('chord transposition', () => {
   it.each([
@@ -57,5 +57,69 @@ describe('chord transposition', () => {
     expect(anchors(result.sheet)).toEqual(anchors(original))
     expect(result.unknown).toEqual(['Unknown']); expect(result.hasLiteral).toBe(true)
     expect(transposeSheet(original, originalTransposition()).sheet).toBe(original)
+  })
+})
+
+describe('Nashville numbers', () => {
+  it.each([
+    ['1', 'A', 'A'], ['4/1', 'A', 'D/A'], ['5/7', 'G', 'D/F#'],
+    ['6m7', 'G', 'Em7'], ['(5⁷/7)', 'G', '(D7/F#)'], ['1sus4', 'D', 'Dsus4'],
+    ['12sus', 'A', 'A2sus'], ['♭7', 'C', 'A#'], ['#4dim7', 'C', 'F#dim7'],
+    ['16/9', 'C', 'C6/9'], ['6m', 'Am', 'Am'], ['3⁷/#5', 'Am', 'E7/G#'],
+  ])('decodes %s in %s as %s', (token, key, expected) => {
+    expect(chordFromNashville(token, parseKey(key)!)).toBe(expected)
+  })
+  it('respects spelling and rejects non-chord numeric labels', () => {
+    expect(chordFromNashville('♭7', parseKey('C')!, 'german', 'flat')).toBe('B')
+    expect(chordFromNashville('7', parseKey('C')!, 'german')).toBe('H')
+    for (const token of ['8', '0', '1/8', '1/3/5', '4Verse', 'N.C.', '|', 'G']) {
+      expect(chordFromNashville(token, parseKey('C')!)).toBeUndefined()
+    }
+  })
+  it('converts only chord anchors, preserves the source and reports missing keys only for numeric chords', () => {
+    const source = parseChordPro('{key: G}\n[1]1. Strophe [5/7]Text [C]Ende\n{sot}\nE|--[5]--\n{eot}')
+    const saved = JSON.stringify(source)
+    const result = chordNamesSheet(source, originalTransposition())
+    expect(result.missingKey).toBe(false)
+    expect(result.sheet.lines[0]!.words.flatMap(word => word.parts).map(part => part.chord).filter(Boolean)).toEqual(['G', 'D/F#', 'C'])
+    expect(result.sheet.lines.map(line => line.text)).toEqual(source.lines.map(line => line.text))
+    expect(JSON.stringify(source)).toBe(saved)
+    const noKey = parseChordPro('[1]Text')
+    expect(chordNamesSheet(noKey, originalTransposition())).toEqual({ sheet: noKey, missingKey: true })
+    expect(chordNamesSheet(parseChordPro('[G]Text'), originalTransposition()).missingKey).toBe(false)
+  })
+  it.each([
+    ['G', 'G', '1'], ['C', 'G', '4'], ['D/F#', 'G', '5/7'], ['Em7', 'G', '6m⁷'],
+    ['(D7/F#)', 'G', '(5⁷/7)'], ['Cmaj7', 'G', '4maj⁷'], ['Gsus4', 'G', '1sus⁴'],
+    ['Bb', 'C', '♭7'], ['F#dim7', 'C', '♯4dim⁷'], ['Ab/C', 'C', '♭6/1'],
+    ['C7(b9)', 'C', '1⁷(b⁹)'], ['C6/9', 'C', '1⁶/⁹'],
+    ['Am', 'Am', '6m'], ['E7/G#', 'Am', '3⁷/♭6'], ['Dm', 'Am', '2m'],
+    ['F♯m7/C♯', 'A', '6m⁷/3'], ['Es', 'Bb', '4'],
+  ])('converts %s in %s to %s', (chord, key, expected) => {
+    expect(nashvilleChord(chord, parseKey(key)!)).toBe(expected)
+  })
+  it('respects German B/H and leaves unknown or already relative labels untouched', () => {
+    expect(nashvilleChord('B/H', parseKey('C')!, 'german')).toBe('♭7/7')
+    expect(nashvilleChord('B', parseKey('C')!, 'international')).toBe('7')
+    for (const token of ['Chorus', 'Bridge', 'C/G/B', 'Ccustom', 'N.C.', '1', '6m', 'IV', '||:']) {
+      expect(nashvilleChord(token, parseKey('C')!)).toBeUndefined()
+    }
+  })
+  it('keeps numbers stable in all target keys and preserves source, lyrics, rhythm and literal text', () => {
+    const source = parseChordPro('{key: G}\nÜber[G]all [D/F#]Musik [Em7]hier\n[||:][G][C][N.C.][1][Unknown]\n{sot}\nE|--[5]--\n{eot}')
+    const saved = JSON.stringify(source)
+    const numbers = nashvilleSheet(source)!
+    const chords = (sheet: typeof source) => sheet.lines.flatMap(line => line.words.flatMap(word => word.parts)).map(part => part.chord).filter(Boolean)
+    expect(chords(numbers)).toEqual(['1', '5/7', '6m⁷', '||: 1 4 N.C. 1 Unknown'])
+    for (let semitones = -11; semitones <= 11; semitones++) {
+      const transposed = transposeSheet(source, { ...originalTransposition(), semitones }).sheet
+      expect(chords(nashvilleSheet(transposed)!)).toEqual(chords(numbers))
+    }
+    const anchors = (sheet: typeof source) => sheet.lines.map(line => ({ ...line, words: line.words.map(word => ({ parts: word.parts.map(({ text, offset }) => ({ text, offset })) })) }))
+    expect(anchors(numbers)).toEqual(anchors(source))
+    expect(numbers.metadata).toEqual(source.metadata)
+    expect(JSON.stringify(source)).toBe(saved)
+    expect(nashvilleSheet(parseChordPro('[C]Text'))).toBeUndefined()
+    expect(nashvilleSheet(parseChordPro('{key: unknown}\n[C]Text'))).toBeUndefined()
   })
 })

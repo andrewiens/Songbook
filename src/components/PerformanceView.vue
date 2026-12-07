@@ -3,7 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import SongSheet from './SongSheet.vue'
-import type { Transposition } from '../chordpro/transpose'
+import type { ChordDisplay, Transposition } from '../chordpro/transpose'
 import SetlistSongPicker from './SetlistSongPicker.vue'
 import { LibraryApiError, openSong, type Song, type SongContent } from '../services/libraryApi'
 import { openSetlist, saveSetlist, type ItemInput, type Setlist } from '../services/setlistApi'
@@ -30,7 +30,10 @@ const setlistSaving = ref(false)
 const stale = ref(false)
 const changeError = ref('')
 const changeNotice = ref('')
-const picker = ref<InstanceType<typeof SetlistSongPicker>>()
+const addNotice = ref('')
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+function clearAddNotice(): void { clearTimeout(noticeTimer); addNotice.value = '' }
+const includedSongIds = computed(() => setlist.value?.items.map(item => item.songId) ?? [])
 const listBusy = computed(() => setlistLoading.value || setlistSaving.value)
 const editable = computed(() => Boolean(setlist.value?.canEdit) && !listBusy.value && !stale.value)
 let compactQuery: MediaQueryList | undefined
@@ -64,6 +67,19 @@ const columns = ref(readColumns())
 function changeColumns(value: 1 | 2): void {
   columns.value = value
   try { localStorage.setItem(columnsKey, String(value)) } catch { /* In-memory preference still works. */ }
+}
+const chordDisplayKey = 'songbook.performance.chordDisplay'
+function readChordDisplay(): ChordDisplay {
+  try {
+    const value = localStorage.getItem(chordDisplayKey)
+    if (value === 'nashville' || value === 'lyrics') return value
+  } catch { /* A blocked preference store must not prevent reading songs. */ }
+  return 'chords'
+}
+const chordDisplay = ref(readChordDisplay())
+function changeChordDisplay(value: ChordDisplay): void {
+  chordDisplay.value = value
+  try { localStorage.setItem(chordDisplayKey, value) } catch { /* In-memory preference still works. */ }
 }
 const current = computed(() => setlist.value?.items[index.value])
 const count = computed(() => setlist.value?.items.length ?? 0)
@@ -174,9 +190,10 @@ async function load(preserve = false): Promise<void> {
     if (active && !pending.signal.aborted) { listError.value = 'Die Setliste kann nicht geöffnet werden. Prüfe deine Verbindung und die Freigabe.'; loading.value = false }
   } finally { if (active && !pending.signal.aborted) setlistLoading.value = false }
 }
-async function saveItems(items: ItemInput[], message: string): Promise<void> {
+async function saveItems(items: ItemInput[], message: string, notifyAddition = false): Promise<void> {
   const original = setlist.value
   if (!original || !editable.value) return
+  if (notifyAddition) clearAddNotice()
   const previousId = current.value?.id
   setlistSaving.value = true; changeError.value = ''; changeNotice.value = ''
   try {
@@ -187,7 +204,10 @@ async function saveItems(items: ItemInput[], message: string): Promise<void> {
     const position = result.items.findIndex(item => item.id === previousId)
     index.value = position < 0 ? 0 : position
     emit('updated', result)
-    changeNotice.value = message
+    if (notifyAddition) {
+      addNotice.value = message
+      noticeTimer = setTimeout(clearAddNotice, 4000)
+    } else changeNotice.value = message
     if (position < 0 && result.items.length) await showSong(0)
   } catch (cause) {
     if (!active) return
@@ -200,7 +220,7 @@ async function saveItems(items: ItemInput[], message: string): Promise<void> {
 function inputs(): ItemInput[] { return (setlist.value?.items ?? []).map(({ id, songId, notes }) => ({ id, songId, notes })) }
 async function addSong(song: Song): Promise<void> {
   if (count.value >= 200) return
-  await saveItems([...inputs(), { songId: song.id, notes: '' }], `„${song.title}“ hinzugefügt und gespeichert.`)
+  await saveItems([...inputs(), { songId: song.id, notes: '' }], `„${song.title}“ hinzugefügt und gespeichert.`, true)
 }
 async function moveSong(from: number, to: number): Promise<void> {
   if (!sorting.value || !editable.value || from < 0 || to < 0 || from >= count.value || to >= count.value || from === to) return
@@ -211,7 +231,7 @@ async function moveSong(from: number, to: number): Promise<void> {
 async function showPicker(): Promise<void> {
   if (!editable.value || count.value >= 200) return
   adding.value = true; sorting.value = false
-  await nextTick(); picker.value?.focus()
+  await nextTick(); songMenu.value?.querySelector<HTMLElement>('.songbook-song-picker')?.focus()
 }
 function protectSave(event: BeforeUnloadEvent): void {
   if (setlistSaving.value) { event.preventDefault(); event.returnValue = '' }
@@ -258,6 +278,7 @@ onMounted(() => {
   void load()
 })
 onBeforeUnmount(() => {
+  clearAddNotice()
   active = false; request?.abort(); listRequest?.abort()
   document.removeEventListener('fullscreenchange', syncFullscreen)
   window.removeEventListener('beforeunload', protectSave)
@@ -395,6 +416,24 @@ onBeforeUnmount(() => {
                 Zwei Spalten
               </NcButton>
             </div>
+            <div class="songbook-performance-chord-display">
+              <label for="songbook-performance-chord-display">Akkorddarstellung</label>
+              <select
+                id="songbook-performance-chord-display"
+                :value="chordDisplay"
+                @change="changeChordDisplay(($event.target as HTMLSelectElement).value as ChordDisplay)"
+              >
+                <option value="chords">
+                  Akkord Darstellung
+                </option>
+                <option value="nashville">
+                  Nashville Number System
+                </option>
+                <option value="lyrics">
+                  Nur Text anzeigen
+                </option>
+              </select>
+            </div>
             <div ref="displayControls" />
           </section>
         </header>
@@ -504,7 +543,8 @@ onBeforeUnmount(() => {
                   Liedliste anzeigen
                 </NcButton>
                 <SetlistSongPicker
-                  ref="picker"
+                  compact
+                  :included-song-ids="includedSongIds"
                   :library-id="setlist.libraryId"
                   :public-token="publicToken"
                   :disabled="!editable || count >= 200"
@@ -640,6 +680,7 @@ onBeforeUnmount(() => {
                   :class="{ 'songbook-sheet-two-columns': columns === 2 }"
                   :song-id="song.id"
                   :controls-target="displayControls"
+                  :chord-display="chordDisplay"
                   :transposition="transpositions[current.id]"
                   :content="song.content"
                   :filename="song.filename"
@@ -719,6 +760,14 @@ onBeforeUnmount(() => {
               </NcButton>
             </div>
           </div>
+        </div>
+        <div
+          class="songbook-performance-toast"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <span v-if="addNotice">{{ addNotice }}</span>
         </div>
       </div>
     </dialog>
