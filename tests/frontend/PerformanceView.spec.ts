@@ -85,7 +85,7 @@ describe('performance reading view', () => {
   it('switches columns in the display menu and retains the preference across songs and reopening', async () => {
     localStorage.setItem('songbook.performance.columns', 'invalid')
     await open(); await click('Anzeige')
-    const selected = () => document.querySelector('.songbook-performance-columns [aria-pressed="true"]')?.textContent?.trim()
+    const selected = () => document.querySelector('.songbook-performance-columns [aria-pressed="true"]')?.getAttribute('aria-label')
     expect(selected()).toBe('Eine Spalte')
     expect(document.querySelector('.songbook-sheet-two-columns')).toBeNull()
     await click('Zwei Spalten')
@@ -129,6 +129,13 @@ describe('performance reading view', () => {
     await click('Vorheriges Lied'); expect(chords()).toEqual(['G#'])
     await click('Lied neu laden'); expect(chords()).toEqual(['G#'])
     expect(panel.querySelectorAll('.songbook-transpose')).toHaveLength(1)
+    expect(panel.querySelector('output[aria-label="Aktive Transposition"]')).toBeNull()
+    const options = panel.querySelector<HTMLDetailsElement>('details.songbook-transpose-options')!
+    expect(options.open).toBe(false)
+    expect(options.querySelectorAll('select')).toHaveLength(2)
+    await click('Originaltonart')
+    expect(chords()).toEqual(['G'])
+    expect(panel.querySelector('output[aria-label="Transposition"]')?.textContent).toBe('0 HT')
     expect(saveSetlist).not.toHaveBeenCalled(); expect(saveSharedSetlist).not.toHaveBeenCalled()
   })
   it('reloads after conflicts while retaining the active occurrence, and falls back when removed', async () => {
@@ -311,6 +318,28 @@ describe('performance reading view', () => {
     expect(document.querySelector('.songbook-performance-note')!.textContent).toBe('Zugabe')
     await click('Vorheriges Lied')
     expect(document.querySelector('.songbook-performance-note')!.textContent).toBe('Intro')
+  })
+  it('shows the current and upcoming song titles in the header as the position changes', async () => {
+    const secondSong = { ...song, id: 8, title: 'Neuer Morgen' }
+    vi.mocked(openSetlist).mockResolvedValue({ ...setlist, items: [
+      setlist.items[0]!, { ...setlist.items[1]!, songId: secondSong.id, song: secondSong },
+    ] })
+    await open()
+    const header = document.querySelector('.songbook-performance-header')!
+    const currentTitle = () => header.querySelector('h1')?.textContent?.trim()
+    const nextTitle = () => header.querySelector('.songbook-performance-up-next')?.textContent?.trim()
+    expect(currentTitle()).toBe('Abendklang')
+    expect(nextTitle()).toBe('Als Nächstes: Neuer Morgen')
+    expect(openSong).toHaveBeenCalledTimes(1)
+
+    vi.mocked(openSong).mockResolvedValueOnce(secondSong)
+    await click('Nächstes Lied')
+    expect(currentTitle()).toBe('Neuer Morgen')
+    expect(nextTitle()).toBe('Letztes Lied der Setliste')
+
+    await click('Vorheriges Lied')
+    expect(currentTitle()).toBe('Abendklang')
+    expect(nextTitle()).toBe('Als Nächstes: Neuer Morgen')
   })
   it('rejects late song responses after navigation', async () => {
     let resolve!: (value: typeof song) => void

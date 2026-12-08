@@ -68,10 +68,11 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
           </NcButton>
           <strong v-else>Transponieren</strong>
           <output
-            v-if="settings.semitones"
+            v-if="!controlsTarget && settings.semitones"
             aria-label="Aktive Transposition"
           >{{ settings.semitones > 0 ? '+' : '' }}{{ settings.semitones }} HT</output>
           <NcButton
+            v-if="!controlsTarget"
             :disabled="settings.semitones === 0"
             @click="update({ semitones: 0 })"
           >
@@ -85,9 +86,12 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
             <label
               v-if="sourceKey"
               :for="`${controlId}-key`"
-            >Zieltonart
+            >
+              <span v-if="!controlsTarget">Zieltonart</span>
               <select
                 :id="`${controlId}-key`"
+                :aria-label="controlsTarget ? 'Zieltonart' : undefined"
+                :title="controlsTarget ? 'Zieltonart' : undefined"
                 :value="targetKey?.pitch"
                 @change="chooseKey"
               >
@@ -117,26 +121,51 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
                 +
               </NcButton>
             </div>
-            <label :for="`${controlId}-accidentals`">Vorzeichen
-              <select
-                :id="`${controlId}-accidentals`"
-                :value="settings.accidentals"
-                @change="update({ accidentals: ($event.target as HTMLSelectElement).value as Transposition['accidentals'] })"
-              >
-                <option value="auto">Automatisch</option><option value="sharp">Kreuze (#)</option><option value="flat">Bs (♭)</option>
-              </select>
-            </label>
-            <label :for="`${controlId}-notation`">Notation der Datei
-              <select
-                :id="`${controlId}-notation`"
-                :value="settings.notation"
-                @change="update({ notation: ($event.target as HTMLSelectElement).value as Transposition['notation'] })"
-              >
-                <option value="international">International (B / B♭)</option><option value="german">Deutsch (H / B)</option>
-              </select>
-            </label>
-            <p class="songbook-transpose-hint">
+            <NcButton
+              v-if="controlsTarget"
+              :disabled="settings.semitones === 0"
+              aria-label="Originaltonart"
+              @click="update({ semitones: 0 })"
+            >
+              Original
+            </NcButton>
+            <component
+              :is="controlsTarget ? 'details' : 'div'"
+              class="songbook-transpose-options"
+            >
+              <summary v-if="controlsTarget">
+                Weitere Optionen
+              </summary>
+              <label :for="`${controlId}-accidentals`">Vorzeichen
+                <select
+                  :id="`${controlId}-accidentals`"
+                  :value="settings.accidentals"
+                  @change="update({ accidentals: ($event.target as HTMLSelectElement).value as Transposition['accidentals'] })"
+                >
+                  <option value="auto">Automatisch</option><option value="sharp">Kreuze (#)</option><option value="flat">Bs (♭)</option>
+                </select>
+              </label>
+              <label :for="`${controlId}-notation`">Notation der Datei
+                <select
+                  :id="`${controlId}-notation`"
+                  :value="settings.notation"
+                  @change="update({ notation: ($event.target as HTMLSelectElement).value as Transposition['notation'] })"
+                >
+                  <option value="international">International (B / B♭)</option><option value="german">Deutsch (H / B)</option>
+                </select>
+              </label>
+            </component>
+            <p
+              v-if="!controlsTarget"
+              class="songbook-transpose-hint"
+            >
               Nur Anzeige · Originaldatei bleibt erhalten.{{ sourceKey ? '' : ' Keine Tonart angegeben: nutze die Halbton-Schritte.' }}
+            </p>
+            <p
+              v-else-if="!sourceKey"
+              class="songbook-transpose-hint"
+            >
+              Ohne Tonartangabe kannst du in Halbtonschritten transponieren.
             </p>
           </div>
           <p

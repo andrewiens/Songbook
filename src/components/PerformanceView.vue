@@ -82,6 +82,7 @@ function changeChordDisplay(value: ChordDisplay): void {
   try { localStorage.setItem(chordDisplayKey, value) } catch { /* In-memory preference still works. */ }
 }
 const current = computed(() => setlist.value?.items[index.value])
+const next = computed(() => setlist.value?.items[index.value + 1])
 const count = computed(() => setlist.value?.items.length ?? 0)
 const currentTitle = computed(() => song.value?.title || current.value?.song?.title || 'Lied nicht verfügbar')
 const { drag, startDrag, dragOver, finishDrag, cancelDrag } = useSetlistDrag(
@@ -311,6 +312,7 @@ onBeforeUnmount(() => {
               aria-label="Liedliste umschalten"
               aria-controls="songbook-performance-menu"
               :aria-expanded="menuOpen"
+              title="Liedliste"
               @click="toggleMenu"
             >
               <svg
@@ -322,16 +324,31 @@ onBeforeUnmount(() => {
                 stroke-width="2"
                 aria-hidden="true"
               ><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-              Liedliste
+              <span class="songbook-performance-menu-label">Liedliste</span>
             </NcButton>
             <div class="songbook-performance-title">
-              <h1>{{ setlist?.name || 'Auftrittsmodus' }}</h1>
-              <p class="songbook-muted">
+              <div class="songbook-performance-current">
+                <h1 :title="current ? currentTitle : setlist?.name">
+                  {{ current ? currentTitle : setlist?.name || 'Auftrittsmodus' }}
+                </h1>
                 <span
+                  v-if="count"
+                  class="songbook-muted songbook-performance-position"
                   role="status"
                   aria-live="polite"
-                >{{ count ? `Position ${index + 1} / ${count}` : 'Keine Position' }}</span>
-                <span class="songbook-performance-keyboard-hint"> · Pfeiltasten wechseln das Lied</span>
+                >Position {{ index + 1 }} / {{ count }}</span>
+              </div>
+              <p
+                v-if="current"
+                class="songbook-performance-up-next"
+                :title="next?.song?.title"
+              >
+                <template v-if="next">
+                  Als Nächstes: <strong>{{ next.song?.title || 'Lied nicht verfügbar' }}</strong>
+                </template>
+                <template v-else>
+                  Letztes Lied der Setliste
+                </template>
               </p>
             </div>
           </div>
@@ -375,46 +392,50 @@ onBeforeUnmount(() => {
             class="songbook-performance-display"
             aria-label="Anzeige einstellen"
           >
-            <div
-              class="songbook-performance-font"
-              role="group"
-              aria-label="Schriftgröße"
-            >
-              <strong>Schriftgröße</strong>
-              <NcButton
-                :disabled="fontSize <= 16"
-                aria-label="Schrift verkleinern"
-                @click="changeFont(-2)"
+            <div class="songbook-performance-display-settings">
+              <div
+                class="songbook-performance-font"
+                role="group"
+                aria-label="Schriftgröße"
               >
-                A−
-              </NcButton>
-              <output aria-label="Schriftgröße">{{ fontSize }} px</output>
-              <NcButton
-                :disabled="fontSize >= 40"
-                aria-label="Schrift vergrößern"
-                @click="changeFont(2)"
+                <strong>Schriftgröße</strong>
+                <NcButton
+                  :disabled="fontSize <= 16"
+                  aria-label="Schrift verkleinern"
+                  @click="changeFont(-2)"
+                >
+                  A−
+                </NcButton>
+                <output aria-label="Schriftgröße">{{ fontSize }} px</output>
+                <NcButton
+                  :disabled="fontSize >= 40"
+                  aria-label="Schrift vergrößern"
+                  @click="changeFont(2)"
+                >
+                  A+
+                </NcButton>
+              </div>
+              <div
+                class="songbook-performance-columns"
+                role="group"
+                aria-label="Spaltendarstellung"
               >
-                A+
-              </NcButton>
-            </div>
-            <div
-              class="songbook-performance-columns"
-              role="group"
-              aria-label="Spaltendarstellung"
-            >
-              <strong>Darstellung</strong>
-              <NcButton
-                :aria-pressed="columns === 1"
-                @click="changeColumns(1)"
-              >
-                Eine Spalte
-              </NcButton>
-              <NcButton
-                :aria-pressed="columns === 2"
-                @click="changeColumns(2)"
-              >
-                Zwei Spalten
-              </NcButton>
+                <strong>Spalten</strong>
+                <NcButton
+                  aria-label="Eine Spalte"
+                  :aria-pressed="columns === 1"
+                  @click="changeColumns(1)"
+                >
+                  1
+                </NcButton>
+                <NcButton
+                  aria-label="Zwei Spalten"
+                  :aria-pressed="columns === 2"
+                  @click="changeColumns(2)"
+                >
+                  2
+                </NcButton>
+              </div>
             </div>
             <div class="songbook-performance-chord-display">
               <label for="songbook-performance-chord-display">Akkorddarstellung</label>
@@ -446,7 +467,7 @@ onBeforeUnmount(() => {
             aria-label="Liedliste im Auftrittsmodus"
           >
             <header class="songbook-performance-menu-heading">
-              <h2>Liedliste</h2>
+              <h2>{{ setlist?.name || 'Liedliste' }}</h2>
               <div
                 v-if="setlist?.canEdit"
                 ref="menuOptions"
