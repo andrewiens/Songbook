@@ -2,7 +2,7 @@
 
 Mit Songbook verwaltet eine Band ihre ChordPro-Lieder in einem gemeinsamen Nextcloud-Ordner. Mitglieder können Lieder bearbeiten, Akkorde für die eigene Ansicht transponieren und Setlisten mit Notizen für den Auftritt zusammenstellen. Liedtexte bleiben als Dateien in Nextcloud. Für den Zugriff gelten die aktuellen Ordner- und Dateirechte.
 
-Songbook 0.5.5-rc.1 unterstützt Nextcloud 35 und PHP 8.3–8.5. Der Quellcode steht unter [AGPL-3.0-or-later](LICENSE).
+Songbook 0.5.5 unterstützt Nextcloud 35 und PHP 8.3–8.5. Der Quellcode steht unter [AGPL-3.0-or-later](LICENSE).
 
 ## Songbook verwenden
 
