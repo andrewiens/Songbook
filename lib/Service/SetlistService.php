@@ -38,10 +38,11 @@ final class SetlistService {
 		return ['setlists' => array_map($this->describe(...), $rows), 'canEdit' => (bool)$folder->isUpdateable()];
 	}
 
-	public function show(int $id): array {
+	public function show(int $id, ?int $afterRevision = null): array {
 		$snapshot = $this->store->snapshot($id);
 		$row = $snapshot['row'];
 		$folder = $this->library((int)$row['library_id']);
+		if ($afterRevision === (int)$row['revision']) { return ['setlist' => null]; }
 		$metadata = [];
 		$items = [];
 		foreach ($snapshot['items'] as $item) {
@@ -56,7 +57,7 @@ final class SetlistService {
 					$metadata[$songId] = null;
 				}
 			}
-			$items[] = ['id' => (int)$item['id'], 'songId' => $songId, 'position' => (int)$item['position'], 'notes' => $item['notes'], 'song' => $metadata[$songId]];
+			$items[] = $this->input->describeItem($item, $metadata[$songId]);
 		}
 		return ['setlist' => $this->describe($row) + ['canEdit' => (bool)$folder->isUpdateable(), 'canShare' => (bool)$folder->isShareable(), 'items' => $items]];
 	}

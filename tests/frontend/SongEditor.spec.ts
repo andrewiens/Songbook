@@ -18,6 +18,8 @@ afterEach(() => { wrapper?.unmount(); vi.restoreAllMocks() })
 describe('editor', () => {
   it('transposes the display without dirtying or rewriting the source', async () => {
     wrapper = mount(SongEditor, { props: { song, libraryId: 2 } })
+    expect(wrapper.find('.songbook-transpose').exists()).toBe(false)
+    await click('Quelltext bearbeiten')
     await click('Transponieren')
     await wrapper.get('[aria-label="Einen Halbton höher"]').trigger('click')
     expect(wrapper.findAll('.songbook-sheet-chord').map(part => part.text()).filter(Boolean)).toEqual(['G#'])

@@ -39,7 +39,7 @@ class SetlistStore {
 		// One statement observes parent revision and ordered items from the same
 		// committed state, without platform-specific SELECT FOR UPDATE support.
 		$q = $this->db->getQueryBuilder();
-		$q->select('s.*')->selectAlias('i.id', 'item_id')->addSelect('i.song_id', 'i.position', 'i.notes')
+		$q->select('s.*')->selectAlias('i.id', 'item_id')->addSelect('i.song_id', 'i.position', 'i.notes', 'i.transposition')
 			->from('songbook_setlists', 's')
 			->leftJoin('s', 'songbook_setlist_items', 'i', $q->expr()->eq('s.id', 'i.setlist_id'))
 			->where($q->expr()->eq('s.id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
@@ -50,10 +50,11 @@ class SetlistStore {
 		$items = [];
 		foreach ($rows as $joined) {
 			if ($joined['item_id'] !== null) {
-				$items[] = ['id' => $joined['item_id'], 'song_id' => $joined['song_id'], 'position' => $joined['position'], 'notes' => $joined['notes']];
+				$items[] = ['id' => $joined['item_id'], 'song_id' => $joined['song_id'], 'position' => $joined['position'], 'notes' => $joined['notes'],
+					'transposition' => $joined['transposition']];
 			}
 		}
-		unset($row['item_id'], $row['song_id'], $row['position'], $row['notes']);
+		unset($row['item_id'], $row['song_id'], $row['position'], $row['notes'], $row['transposition']);
 		return ['row' => $row, 'items' => $items];
 	}
 
@@ -96,6 +97,7 @@ class SetlistStore {
 				foreach ($items as $position => $item) {
 					$values = ['setlist_id' => $id, 'song_id' => $item['song_id'], 'position' => $position, 'notes' => $item['notes']];
 					if ($item['id'] !== null) { $values['id'] = $item['id']; }
+					if (isset($item['transposition'])) { $values['transposition'] = $item['transposition']; }
 					$this->insert('songbook_setlist_items', $values);
 				}
 			}

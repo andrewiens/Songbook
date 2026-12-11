@@ -4,34 +4,94 @@ import { computed, ref, useId, watch } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { parseChordPro } from '../chordpro/parse'
 import { chordNamesSheet, keyName, nashvilleSheet, originalTransposition, parseKey, shiftedKey, transposeSheet, type ChordDisplay, type Transposition } from '../chordpro/transpose'
-const props = defineProps<{ content: string; filename?: string; songId?: number; transposition?: Transposition; controlsTarget?: HTMLElement; chordDisplay?: ChordDisplay }>()
-const emit = defineEmits<{ 'update:transposition': [value: Transposition] }>()
+const props = defineProps<{
+  content: string
+  filename?: string
+  songId?: number
+  transposition?: Transposition
+  hideTransposition?: boolean
+  transpositionDisabled?: boolean
+  controlsTarget?: HTMLElement
+  chordDisplay?: ChordDisplay
+  capoEnabled?: boolean
+  capoFret?: number
+}>()
+const emit = defineEmits<{
+  'update:transposition': [value: Transposition]
+  'update:capoFret': [value: number | undefined]
+}>()
 const local = ref(originalTransposition())
 const settings = computed(() => props.transposition ?? local.value)
 const controlId = useId()
 const transposeOpen = ref(false)
 function update(value: Partial<Transposition>): void {
-  local.value = { ...settings.value, ...value }
-  emit('update:transposition', local.value)
+  if (props.hideTransposition || props.transpositionDisabled) return
+  const updated = { ...settings.value, ...value }
+  if (!props.transposition) local.value = updated
+  emit('update:transposition', updated)
 }
-watch(() => props.songId, () => { local.value = originalTransposition() })
+watch([() => props.songId, () => props.hideTransposition], () => { local.value = originalTransposition() })
 const original = computed(() => parseChordPro(props.content, props.filename || 'Neues Lied'))
+const originalCapo = computed(() => props.capoEnabled ? original.value.metadata.capo
+  ?.map(value => /^\d+$/u.test(value) ? Number(value) : NaN)
+  .find(value => Number.isInteger(value) && value <= 24) : undefined)
+const capoFrets = Array.from({ length: 12 }, (_, index) => index + 1)
+const effectiveCapo = computed(() => props.capoEnabled ? props.capoFret ?? originalCapo.value ?? 0 : 0)
+const soundingShift = computed(() => settings.value.semitones + (originalCapo.value ?? 0))
+function chooseCapo(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  emit('update:capoFret', value === '' ? undefined : Number(value))
+}
 const chordNames = computed(() => props.chordDisplay === 'chords' ? chordNamesSheet(original.value, settings.value) : undefined)
-const result = computed(() => transposeSheet(chordNames.value?.sheet ?? original.value, settings.value))
+const result = computed(() => transposeSheet(chordNames.value?.sheet ?? original.value, {
+  ...settings.value,
+  semitones: soundingShift.value - effectiveCapo.value,
+}))
 const nashville = computed(() => props.chordDisplay === 'nashville' ? nashvilleSheet(result.value.sheet, settings.value.notation) : undefined)
 const sheet = computed(() => nashville.value ?? result.value.sheet)
 const lines = computed(() => props.chordDisplay === 'lyrics' ? sheet.value.lines.filter(line => line.kind !== 'instrumental' && line.kind !== 'literal') : sheet.value.lines)
-const sourceKey = computed(() => original.value.metadata.key?.map(value => parseKey(value, settings.value.notation)).find(value => value !== undefined))
-const targetKey = computed(() => sourceKey.value ? shiftedKey(sourceKey.value, settings.value.semitones) : undefined)
-const keys = computed(() => Array.from({ length: 12 }, (_, pitch) => ({ pitch, name: keyName({ pitch, minor: sourceKey.value?.minor ?? false }, settings.value.notation, settings.value.accidentals === 'auto' ? undefined : settings.value.accidentals) })))
+const sourceKey = computed(() => {
+  for (const name of original.value.metadata.key ?? []) {
+    const key = parseKey(name, settings.value.notation)
+    if (key) return { key, name }
+  }
+  return undefined
+})
+const targetKey = computed(() => sourceKey.value ? shiftedKey(sourceKey.value.key, soundingShift.value) : undefined)
+const accidentals = computed(() => settings.value.accidentals === 'auto' ? undefined : settings.value.accidentals)
+const keys = computed(() => Array.from({ length: 12 }, (_, pitch) => ({ pitch, name: keyName({ pitch, minor: sourceKey.value?.key.minor ?? false }, settings.value.notation, accidentals.value) })))
+function capoOption(label: string, fret: number): string {
+  if (!sourceKey.value || !targetKey.value) return label
+  const gripKey = shiftedKey(targetKey.value, -fret)
+  const name = soundingShift.value === fret ? sourceKey.value.name : keyName(gripKey, settings.value.notation, accidentals.value)
+  return `${label} · ${name}`
+}
+
 function chooseKey(event: Event): void {
   if (!sourceKey.value) return
-  let shift = (Number((event.target as HTMLSelectElement).value) - sourceKey.value.pitch + 12) % 12
+  const originalSoundingKey = shiftedKey(sourceKey.value.key, originalCapo.value ?? 0)
+  let shift = (Number((event.target as HTMLSelectElement).value) - originalSoundingKey.pitch + 12) % 12
   if (shift > 6) shift -= 12
   update({ semitones: shift })
 }
 
-const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sheet.value.metadata[key]?.some(value => value.trim())).map(key => `${({ key: 'Tonart', capo: 'Capo', time: 'Takt', tempo: 'Tempo' } as Record<string, string>)[key]}: ${sheet.value.metadata[key]!.filter(Boolean).join(', ')}`).join(' · '))
+const details = computed(() => {
+  const { key, capo: fileCapo, time, tempo } = sheet.value.metadata
+  const capo = effectiveCapo.value
+  const showCapo = props.capoEnabled && (originalCapo.value !== undefined || props.capoFret !== undefined)
+  const soundingKeys = capo ? original.value.metadata.key?.map(value => {
+    const parsed = parseKey(value, settings.value.notation)
+    return parsed ? keyName(shiftedKey(parsed, soundingShift.value), settings.value.notation, accidentals.value) : value
+  }) : key
+  const format = (label: string, values?: string[]) => values?.some(Boolean) ? `${label}: ${values.filter(Boolean).join(', ')}` : ''
+  return [
+    format('Tonart', soundingKeys),
+    capo && sourceKey.value ? format('Grifftonart', key) : '',
+    showCapo && !capo ? 'Ohne Capo' : format('Capo', showCapo ? [`${capo}. Bund`] : fileCapo),
+    format('Takt', time),
+    format('Tempo', tempo),
+  ].filter(Boolean).join(' · ')
+})
 </script>
 <template>
   <article
@@ -54,6 +114,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
         :disabled="!controlsTarget"
       >
         <div
+          v-if="!hideTransposition"
           class="songbook-transpose"
           role="group"
           aria-label="Transponieren"
@@ -73,7 +134,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
           >{{ settings.semitones > 0 ? '+' : '' }}{{ settings.semitones }} HT</output>
           <NcButton
             v-if="!controlsTarget"
-            :disabled="settings.semitones === 0"
+            :disabled="transpositionDisabled || settings.semitones === 0"
             @click="update({ semitones: 0 })"
           >
             Originaltonart
@@ -93,6 +154,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
                 :aria-label="controlsTarget ? 'Zieltonart' : undefined"
                 :title="controlsTarget ? 'Zieltonart' : undefined"
                 :value="targetKey?.pitch"
+                :disabled="transpositionDisabled"
                 @change="chooseKey"
               >
                 <option
@@ -104,7 +166,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
             </label>
             <div class="songbook-transpose-steps">
               <NcButton
-                :disabled="settings.semitones <= -11"
+                :disabled="transpositionDisabled || settings.semitones <= -11"
                 aria-label="Einen Halbton tiefer"
                 title="Einen Halbton tiefer"
                 @click="update({ semitones: settings.semitones - 1 })"
@@ -113,7 +175,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
               </NcButton>
               <output aria-label="Transposition">{{ settings.semitones > 0 ? '+' : '' }}{{ settings.semitones }} HT</output>
               <NcButton
-                :disabled="settings.semitones >= 11"
+                :disabled="transpositionDisabled || settings.semitones >= 11"
                 aria-label="Einen Halbton höher"
                 title="Einen Halbton höher"
                 @click="update({ semitones: settings.semitones + 1 })"
@@ -123,7 +185,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
             </div>
             <NcButton
               v-if="controlsTarget"
-              :disabled="settings.semitones === 0"
+              :disabled="transpositionDisabled || settings.semitones === 0"
               aria-label="Originaltonart"
               @click="update({ semitones: 0 })"
             >
@@ -139,6 +201,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
               <label :for="`${controlId}-accidentals`">Vorzeichen
                 <select
                   :id="`${controlId}-accidentals`"
+                  :disabled="transpositionDisabled"
                   :value="settings.accidentals"
                   @change="update({ accidentals: ($event.target as HTMLSelectElement).value as Transposition['accidentals'] })"
                 >
@@ -148,6 +211,7 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
               <label :for="`${controlId}-notation`">Notation der Datei
                 <select
                   :id="`${controlId}-notation`"
+                  :disabled="transpositionDisabled"
                   :value="settings.notation"
                   @change="update({ notation: ($event.target as HTMLSelectElement).value as Transposition['notation'] })"
                 >
@@ -156,10 +220,11 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
               </label>
             </component>
             <p
-              v-if="!controlsTarget"
+              v-if="!controlsTarget && (!transposition || !sourceKey)"
               class="songbook-transpose-hint"
             >
-              Nur Anzeige · Originaldatei bleibt erhalten.{{ sourceKey ? '' : ' Keine Tonart angegeben: nutze die Halbton-Schritte.' }}
+              {{ transposition ? '' : 'Nur Anzeige · Originaldatei bleibt erhalten.' }}
+              {{ sourceKey ? '' : 'Keine Tonart angegeben: nutze die Halbton-Schritte.' }}
             </p>
             <p
               v-else-if="!sourceKey"
@@ -174,6 +239,37 @@ const details = computed(() => ['key', 'capo', 'time', 'tempo'].filter(key => sh
             role="status"
           >
             {{ result.unknown.length ? `Unverändert: ${result.unknown.slice(0, 5).join(', ')}${result.unknown.length > 5 ? ' …' : ''}.` : '' }} {{ result.hasLiteral ? 'Tabulaturen und unformatierte Angaben werden nicht transponiert.' : '' }}
+          </p>
+        </div>
+        <div
+          v-if="capoEnabled"
+          class="songbook-performance-capo"
+        >
+          <label :for="`${controlId}-capo`">Capo</label>
+          <select
+            :id="`${controlId}-capo`"
+            :value="capoFret ?? ''"
+            @change="chooseCapo"
+          >
+            <option value="">
+              {{ capoOption(originalCapo ? `Liedvorgabe (${originalCapo}. Bund)` : 'Liedvorgabe', originalCapo ?? 0) }}
+            </option>
+            <option value="0">
+              {{ capoOption('Ohne Capo', 0) }}
+            </option>
+            <option
+              v-for="fret in capoFrets"
+              :key="fret"
+              :value="fret"
+            >
+              {{ capoOption(`${fret}. Bund`, fret) }}
+            </option>
+          </select>
+          <p
+            v-if="!sourceKey"
+            class="songbook-transpose-hint"
+          >
+            Für Grifftonarten braucht das Lied eine Tonartangabe.
           </p>
         </div>
       </Teleport>

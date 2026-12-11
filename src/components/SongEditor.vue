@@ -204,6 +204,7 @@ async function downloadOriginal(): Promise<void> {
       >
         <SongSheet
           :song-id="saved?.id"
+          :hide-transposition="!editing"
           :content="content"
           :filename="filename"
         />

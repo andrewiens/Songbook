@@ -4,7 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import SongSheet from './SongSheet.vue'
-import type { Transposition } from '../chordpro/transpose'
+import { originalTransposition } from '../chordpro/transpose'
 import SetlistSongPicker from './SetlistSongPicker.vue'
 import PerformanceView from './PerformanceView.vue'
 import SetlistShareDialog from './SetlistShareDialog.vue'
@@ -13,6 +13,7 @@ import { LibraryApiError, openSong, type Library, type Song, type SongContent } 
 import { createSetlist, deleteSetlist, listSetlists, openSetlist, saveSetlist, type ItemInput, type Setlist, type SetlistSummary } from '../services/setlistApi'
 import { mayLeaveEditor, savingSong, unsavedChanges } from '../state/editor'
 import { useSetlistDrag } from '../composables/useSetlistDrag'
+import { useSetlistRefresh } from '../composables/useSetlistRefresh'
 
 interface DraftItem extends ItemInput { clientKey: number; song: Song | null }
 const props = defineProps<{ library?: Library; publicToken?: string }>()
@@ -36,7 +37,8 @@ const picker = ref<InstanceType<typeof SetlistSongPicker>>()
 const pickerPanel = ref<HTMLElement>()
 const activeKey = ref<number>()
 const preview = ref<SongContent>()
-const transpositions = ref<Record<number, Transposition>>({})
+const defaultTransposition = originalTransposition()
+const capoFrets = ref<Partial<Record<number, number>>>({})
 const previewPanel = ref<HTMLElement>()
 const previewLoading = ref(false)
 const previewError = ref('')
@@ -44,7 +46,12 @@ let sequence = 0
 const itemList = ref<HTMLOListElement>()
 let request: AbortController | undefined
 let previewRequest: AbortController | undefined
-const inputItems = computed(() => items.value.map(({ id, songId, notes }) => ({ ...(id === undefined ? {} : { id }), songId, notes })))
+const inputItems = computed(() => items.value.map(({ id, songId, notes, transposition }) => ({
+  ...(id === undefined ? {} : { id }),
+  songId,
+  notes,
+  ...(transposition ? { transposition } : {}),
+})))
 const serialized = computed(() => JSON.stringify({ name: name.value, items: inputItems.value }))
 const dirty = computed(() => selected.value !== undefined && serialized.value !== baseline.value)
 const editable = computed(() => Boolean(selected.value?.canEdit) && !busy.value && !loading.value)
@@ -72,14 +79,23 @@ function startPerformance(): void {
   if (busy.value || dirty.value || !selected.value || !items.value.length) return
   performing.value = true
 }
-function accept(setlist: Setlist): void {
-  stopPreview()
+function accept(setlist: Setlist, keepPreview = false): void {
+  const previousKeys = new Map(selected.value?.id === setlist.id ? items.value.map(item => [item.id, item.clientKey]) : [])
+  if (!keepPreview || !setlist.items.some(item => previousKeys.get(item.id) === activeKey.value)) stopPreview()
   sorting.value = false; editingKey.value = undefined; cancelDrag()
   selected.value = setlist; name.value = setlist.name
-  items.value = setlist.items.map(item => ({ id: item.id, songId: item.songId, notes: item.notes, song: item.song, clientKey: ++sequence }))
+  items.value = setlist.items.map(({ id, songId, notes, song, transposition }) => ({
+    id, songId, notes, song, transposition,
+    clientKey: previousKeys.get(id) ?? ++sequence,
+  }))
   baseline.value = serialized.value
   unsavedChanges.value = false
 }
+useSetlistRefresh(
+  () => activeItem.value && !performing.value && !dirty.value && !busy.value && !loading.value && !drag.value ? selected.value : undefined,
+  result => accept(result, true),
+  () => props.publicToken,
+)
 async function loadLists(): Promise<void> {
   if (props.publicToken) { await open(0); return }
   if (!props.library) return
@@ -548,11 +564,15 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
         </p>
         <SongSheet
           v-else-if="preview"
+          v-model:capo-fret="capoFrets[activeItem.clientKey]"
           :song-id="preview.id"
-          :transposition="transpositions[activeItem.clientKey]"
+          :transposition="activeItem.transposition ?? defaultTransposition"
+          :hide-transposition="!selected.canEdit"
+          :transposition-disabled="!editable"
+          capo-enabled
           :content="preview.content"
           :filename="preview.filename"
-          @update:transposition="transpositions[activeItem.clientKey] = $event"
+          @update:transposition="activeItem.transposition = $event"
         />
       </section>
       <NcDialog

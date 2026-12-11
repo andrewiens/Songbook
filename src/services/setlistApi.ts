@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { isSong, requestOcs, type Song } from './libraryApi'
+import type { Transposition } from '../chordpro/transpose'
 
 export interface SetlistSummary { id: number; libraryId: number; name: string; revision: number; createdAt: number; updatedAt: number }
-export interface SetlistItem { id: number; songId: number; position: number; notes: string; song: Song | null }
+export interface SetlistItem { id: number; songId: number; position: number; notes: string; song: Song | null; transposition?: Transposition }
 export interface Setlist extends SetlistSummary { canEdit: boolean; canShare?: boolean; items: SetlistItem[] }
-export interface ItemInput { id?: number; songId: number; notes: string }
+export interface ItemInput { id?: number; songId: number; notes: string; transposition?: Transposition }
 export interface SetlistListing { setlists: SetlistSummary[]; canEdit: boolean }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null }
 function id(value: unknown): value is number { return Number.isSafeInteger(value) && Number(value) > 0 }
+function transposition(value: unknown): boolean {
+  return object(value) && typeof value.semitones === 'number' && Number.isInteger(value.semitones) && Math.abs(value.semitones) <= 11
+    && (value.accidentals === 'auto' || value.accidentals === 'sharp' || value.accidentals === 'flat')
+    && (value.notation === 'international' || value.notation === 'german')
+}
 function summary(value: unknown): value is SetlistSummary {
   return object(value) && id(value.id) && id(value.libraryId) && id(value.revision) && typeof value.name === 'string'
     && id(value.createdAt) && id(value.updatedAt)
@@ -22,16 +28,23 @@ export function detail(value: unknown): value is { setlist: Setlist } {
   return typeof setlist.canEdit === 'boolean' && (setlist.canShare === undefined || typeof setlist.canShare === 'boolean') && Array.isArray(setlist.items) && setlist.items.length <= 200
     && setlist.items.every((item: unknown, index: number) => {
       if (!object(item) || !id(item.id) || seen.has(item.id) || !id(item.songId) || item.position !== index
-        || typeof item.notes !== 'string' || !(item.song === null || isSong(item.song) && item.song.id === item.songId)) return false
+        || typeof item.notes !== 'string' || (item.transposition !== undefined && !transposition(item.transposition))
+        || !(item.song === null || isSong(item.song) && item.song.id === item.songId)) return false
       seen.add(item.id)
       return true
     })
+}
+export function refreshedDetail(value: unknown): value is { setlist: Setlist | null } {
+  return object(value) && (value.setlist === null || detail(value))
 }
 export function listSetlists(libraryId: number, signal?: AbortSignal): Promise<SetlistListing> {
   return requestOcs('get', 'setlists', listing, { signal, params: { libraryId } })
 }
 export async function openSetlist(id: number, signal?: AbortSignal): Promise<Setlist> {
   return (await requestOcs('get', `setlists/${id}`, detail, { signal })).setlist
+}
+export async function refreshSetlist(id: number, afterRevision: number, signal: AbortSignal): Promise<Setlist | null> {
+  return (await requestOcs('get', `setlists/${id}`, refreshedDetail, { signal, params: { afterRevision } })).setlist
 }
 export async function createSetlist(libraryId: number, name: string): Promise<Setlist> {
   return (await requestOcs('post', 'setlists', detail, { body: { libraryId, name } })).setlist

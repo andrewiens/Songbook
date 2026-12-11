@@ -23,6 +23,25 @@ final class SetlistInput {
 		return (int)$value;
 	}
 
+	private function encodeTransposition(mixed $value): ?string {
+		if ($value === null) { return null; }
+		if (!is_array($value) || array_diff(array_keys($value), ['semitones', 'accidentals', 'notation'])
+			|| !is_int($value['semitones'] ?? null) || abs($value['semitones']) > 11
+			|| !in_array($value['accidentals'] ?? null, ['auto', 'sharp', 'flat'], true)
+			|| !in_array($value['notation'] ?? null, ['international', 'german'], true)) {
+			throw new ApiException('Ungültige Transposition.', 400);
+		}
+		return json_encode($value, JSON_THROW_ON_ERROR);
+	}
+
+	public function describeItem(array $item, ?array $song): array {
+		$result = ['id' => (int)$item['id'], 'songId' => (int)$item['song_id'], 'position' => (int)$item['position'], 'notes' => $item['notes'], 'song' => $song];
+		if (isset($item['transposition'])) {
+			$result['transposition'] = json_decode($item['transposition'], true, flags: JSON_THROW_ON_ERROR);
+		}
+		return $result;
+	}
+
 	/** Existing occurrence IDs are stable; only genuinely new references need lookup. */
 	public function items(mixed $items, array $existing, callable $validateNewSong): array {
 		if (!is_array($items) || !array_is_list($items)) {
@@ -36,7 +55,7 @@ final class SetlistInput {
 		$validated = [];
 		$result = [];
 		foreach ($items as $item) {
-			if (!is_array($item) || array_diff(array_keys($item), ['id', 'songId', 'notes'])) {
+			if (!is_array($item) || array_diff(array_keys($item), ['id', 'songId', 'notes', 'transposition'])) {
 				throw new ApiException('Ungültiger Setlisteneintrag.', 400);
 			}
 			$songId = $this->id($item['songId'] ?? null);
@@ -54,7 +73,13 @@ final class SetlistInput {
 				$validateNewSong($songId);
 				$validated[$songId] = true;
 			}
-			$result[] = ['id' => $id, 'song_id' => $songId, 'notes' => $notes];
+			$transposition = $id === null ? null : ($known[$id]['transposition'] ?? null);
+			if (array_key_exists('transposition', $item)) {
+				$transposition = $this->encodeTransposition($item['transposition']);
+			}
+			$entry = ['id' => $id, 'song_id' => $songId, 'notes' => $notes];
+			if ($transposition !== null) { $entry['transposition'] = $transposition; }
+			$result[] = $entry;
 		}
 		return $result;
 	}

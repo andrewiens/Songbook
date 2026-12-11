@@ -4,12 +4,12 @@ import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-uti
 import PerformanceView from '../../src/components/PerformanceView.vue'
 import { LibraryApiError, listSongs, openSong } from '../../src/services/libraryApi'
 import { openSetlist, saveSetlist, type Setlist } from '../../src/services/setlistApi'
-import { listSharedSongs, openSharedSetlist, openSharedSong, saveSharedSetlist } from '../../src/services/shareApi'
+import { listSharedSongs, openSharedSetlist, openSharedSong, refreshSharedSetlist, saveSharedSetlist } from '../../src/services/shareApi'
 import { dragSetlist } from './dragSetlist'
 
 vi.mock('../../src/services/libraryApi', async original => ({ ...await original<object>(), listSongs: vi.fn(), openSong: vi.fn() }))
-vi.mock('../../src/services/setlistApi', () => ({ openSetlist: vi.fn(), saveSetlist: vi.fn() }))
-vi.mock('../../src/services/shareApi', () => ({ listSharedSongs: vi.fn(), openSharedSetlist: vi.fn(), openSharedSong: vi.fn(), saveSharedSetlist: vi.fn() }))
+vi.mock('../../src/services/setlistApi', () => ({ openSetlist: vi.fn(), refreshSetlist: vi.fn(), saveSetlist: vi.fn() }))
+vi.mock('../../src/services/shareApi', () => ({ listSharedSongs: vi.fn(), openSharedSetlist: vi.fn(), openSharedSong: vi.fn(), refreshSharedSetlist: vi.fn(), saveSharedSetlist: vi.fn() }))
 vi.mock('@nextcloud/vue/components/NcButton', () => ({ default: { template: '<button><slot /></button>' } }))
 const song = { id: 7, fileId: 70, title: 'Abendklang', filename: 'test.cho', artist: 'Testband', key: 'G', version: 'v1', content: '[G]Test', revision: 'a'.repeat(64), canEdit: false }
 const setlist: Setlist = { id: 1, libraryId: 2, name: 'Freitag', revision: 3, createdAt: 1, updatedAt: 2, canEdit: false, items: [
@@ -43,11 +43,24 @@ async function open(startItemId?: number): Promise<void> {
   wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, startItemId } })
   await flushPromises()
 }
+function enableEditing(): void {
+  let saved = { ...setlist, canEdit: true }
+  vi.mocked(openSetlist).mockImplementation(async () => saved)
+  vi.mocked(saveSetlist).mockImplementation(async (_id, revision, _name, items) => {
+    saved = {
+      ...saved, revision: revision + 1,
+      items: saved.items.map(item => ({
+        ...item, transposition: items.find(input => input.id === item.id)?.transposition ?? item.transposition,
+      })),
+    }
+    return saved
+  })
+}
 beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); fullElement = null; fullscreenAvailable = true; compactLayout = false; vi.mocked(openSetlist).mockResolvedValue(setlist); vi.mocked(openSong).mockResolvedValue(song) })
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('performance reading view', () => {
-  it('switches chord display between columns and transposition and remembers it across songs and reopening', async () => {
+  it('switches chord display in reading mode and remembers it across songs and reopening', async () => {
     localStorage.setItem('songbook.performance.chordDisplay', 'invalid')
     vi.mocked(openSong).mockResolvedValue({ ...song, content: '{key: G}\nÜber[G]all [D/F#]Musik [Em7]hier' })
     await open(); await click('Anzeige')
@@ -55,15 +68,13 @@ describe('performance reading view', () => {
     const change = async (value: string) => { select().value = value; select().dispatchEvent(new Event('change', { bubbles: true })); await flushPromises() }
     const chords = () => [...document.querySelectorAll('.songbook-performance-sheet .songbook-sheet-chord')].map(part => part.textContent?.trim()).filter(Boolean)
     const panel = document.querySelector('.songbook-performance-display')!
-    expect([...panel.querySelectorAll('.songbook-performance-columns, .songbook-performance-chord-display, .songbook-transpose')].map(element => element.className)).toEqual([
-      'songbook-performance-columns', 'songbook-performance-chord-display', 'songbook-transpose',
+    expect([...panel.querySelectorAll('.songbook-performance-columns, .songbook-performance-chord-display, .songbook-transpose, .songbook-performance-capo')].map(element => element.className)).toEqual([
+      'songbook-performance-columns', 'songbook-performance-chord-display', 'songbook-performance-capo',
     ])
     expect([...select().options].map(option => option.text)).toEqual(['Akkord Darstellung', 'Nashville Number System', 'Nur Text anzeigen'])
     expect(select().value).toBe('chords')
     expect(chords()).toEqual(['G', 'D/F#', 'Em7'])
     await change('nashville')
-    expect(chords()).toEqual(['1', '5/7', '6m⁷'])
-    await click('Einen Halbton höher')
     expect(chords()).toEqual(['1', '5/7', '6m⁷'])
     await click('Nächstes Lied')
     expect(select().value).toBe('nashville')
@@ -102,7 +113,8 @@ describe('performance reading view', () => {
     expect(localStorage.getItem('songbook.performance.columns')).toBe('1')
     expect(saveSetlist).not.toHaveBeenCalled(); expect(saveSharedSetlist).not.toHaveBeenCalled()
   })
-  it('retains a separate display transposition per occurrence during the performance', async () => {
+  it('saves a separate transposition per occurrence and reopens it after leaving the performance', async () => {
+    enableEditing()
     await open()
     const toggle = document.querySelector<HTMLButtonElement>('.songbook-performance-display-toggle')!
     const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
@@ -113,9 +125,15 @@ describe('performance reading view', () => {
     await click('Anzeige')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(getComputedStyle(panel).display).not.toBe('none')
+    expect(panel.querySelector('.songbook-performance-capo .songbook-transpose-hint')?.textContent).toContain('Tonartangabe')
+    expect(panel.querySelector('.songbook-performance-capo option[value="2"]')?.textContent?.trim()).toBe('2. Bund')
     expect(panel.querySelector('[aria-label="Schrift vergrößern"]')).not.toBeNull()
     expect(panel.querySelector('[aria-label="Einen Halbton höher"]')).not.toBeNull()
     await click('Schrift vergrößern'); await click('Einen Halbton höher')
+    expect(saveSetlist).toHaveBeenCalledWith(1, 3, 'Freitag', [
+      { id: 10, songId: 7, notes: 'Intro', transposition: { semitones: 1, accidentals: 'auto', notation: 'international' } },
+      { id: 11, songId: 7, notes: 'Zugabe' },
+    ])
     const chords = () => [...document.querySelectorAll('.songbook-performance-sheet .songbook-sheet-chord')].map(part => part.textContent?.trim()).filter(Boolean)
     expect(chords()).toEqual(['G#'])
     await click('Anzeige')
@@ -133,10 +151,84 @@ describe('performance reading view', () => {
     const options = panel.querySelector<HTMLDetailsElement>('details.songbook-transpose-options')!
     expect(options.open).toBe(false)
     expect(options.querySelectorAll('select')).toHaveLength(2)
+    wrapper.unmount(); await open(); await click('Anzeige')
+    expect(chords()).toEqual(['G#'])
     await click('Originaltonart')
     expect(chords()).toEqual(['G'])
-    expect(panel.querySelector('output[aria-label="Transposition"]')?.textContent).toBe('0 HT')
-    expect(saveSetlist).not.toHaveBeenCalled(); expect(saveSharedSetlist).not.toHaveBeenCalled()
+    expect(document.querySelector('output[aria-label="Transposition"]')?.textContent).toBe('0 HT')
+    expect(saveSetlist).toHaveBeenCalledTimes(2)
+    expect(saveSharedSetlist).not.toHaveBeenCalled()
+  })
+  it('adjusts capo fingerings while keeping the concert key and remembers each occurrence separately', async () => {
+    enableEditing()
+    vi.mocked(openSong).mockResolvedValue({ ...song, content: '{key: D}\n{capo: 2}\n[D]Text [A/C#]Ende' })
+    await open(); await click('Anzeige')
+    const capo = () => new DOMWrapper(document.querySelector<HTMLSelectElement>('.songbook-performance-capo select')!)
+    const capoLabel = (value: string) => [...capo().element.options].find(option => option.value === value)?.textContent?.trim()
+    const key = () => new DOMWrapper(document.querySelector<HTMLSelectElement>('[aria-label="Zieltonart"]')!)
+    const chords = () => [...document.querySelectorAll('.songbook-performance-sheet .songbook-sheet-chord')].map(part => part.textContent?.trim()).filter(Boolean)
+    const details = () => document.querySelector('.songbook-performance-sheet .songbook-sheet-details')?.textContent?.trim()
+    expect(capo().element.selectedOptions[0]?.textContent?.trim()).toBe('Liedvorgabe (2. Bund) · D')
+    expect(capoLabel('0')).toBe('Ohne Capo · E')
+    expect(capoLabel('4')).toBe('4. Bund · C')
+    expect(chords()).toEqual(['D', 'A/C#'])
+    expect(details()).toBe('Tonart: E · Grifftonart: D · Capo: 2. Bund')
+    expect(key().element.value).toBe('4')
+
+    await capo().setValue('4')
+    expect(chords()).toEqual(['C', 'G/B'])
+    expect(details()).toBe('Tonart: E · Grifftonart: C · Capo: 4. Bund')
+    expect(key().element.value).toBe('4')
+
+    await key().setValue('5')
+    expect(capoLabel('0')).toBe('Ohne Capo · F')
+    expect(capoLabel('4')).toBe('4. Bund · Db')
+    expect(chords()).toEqual(['Db', 'Ab/C'])
+    expect(details()).toBe('Tonart: F · Grifftonart: Db · Capo: 4. Bund')
+    await new DOMWrapper(document.querySelector<HTMLSelectElement>('#songbook-performance-chord-display')!).setValue('nashville')
+    expect(chords()).toEqual(['1', '5/7'])
+    await new DOMWrapper(document.querySelector<HTMLSelectElement>('#songbook-performance-chord-display')!).setValue('chords')
+
+    await click('Nächstes Lied')
+    expect(capo().element.value).toBe('')
+    expect(chords()).toEqual(['D', 'A/C#'])
+    await capo().setValue('0')
+    expect(chords()).toEqual(['E', 'B/D#'])
+    expect(details()).toBe('Tonart: E · Ohne Capo')
+
+    await click('Vorheriges Lied'); await click('Lied neu laden')
+    expect(capo().element.value).toBe('4')
+    expect(chords()).toEqual(['Db', 'Ab/C'])
+    await click('Originaltonart')
+    expect(chords()).toEqual(['C', 'G/B'])
+    await capo().setValue('')
+    expect(chords()).toEqual(['D', 'A/C#'])
+    expect(saveSetlist).toHaveBeenCalledTimes(2)
+  })
+  it('updates a viewer with a saved transposition while keeping the local capo', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const token = 'a'.repeat(64)
+    vi.mocked(openSharedSetlist).mockResolvedValue(setlist)
+    vi.mocked(openSharedSong).mockResolvedValue({ ...song, content: '{key: G}\n[G]Text' })
+    vi.mocked(refreshSharedSetlist).mockResolvedValueOnce({
+      ...setlist, revision: 4, items: [
+        { ...setlist.items[0]!, transposition: { semitones: 2, accidentals: 'auto', notation: 'international' } },
+        setlist.items[1]!,
+      ],
+    })
+    wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, publicToken: token } })
+    await flushPromises(); await click('Anzeige')
+    const capo = new DOMWrapper(document.querySelector<HTMLSelectElement>('.songbook-performance-capo select')!)
+    const details = () => document.querySelector('.songbook-sheet-details')?.textContent?.trim()
+    expect(document.querySelector('.songbook-transpose')).toBeNull()
+    await capo.setValue('2')
+    expect(details()).toBe('Tonart: G · Grifftonart: F · Capo: 2. Bund')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refreshSharedSetlist).toHaveBeenCalledWith(token, 3, expect.any(AbortSignal))
+    expect(details()).toBe('Tonart: A · Grifftonart: G · Capo: 2. Bund')
+    expect(capo.element.value).toBe('2')
+    expect(openSharedSong).toHaveBeenCalledTimes(1)
+    expect(saveSharedSetlist).not.toHaveBeenCalled()
   })
   it('reloads after conflicts while retaining the active occurrence, and falls back when removed', async () => {
     vi.mocked(openSetlist).mockResolvedValue({ ...setlist, canEdit: true })

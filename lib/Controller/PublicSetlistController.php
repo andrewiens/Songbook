@@ -49,7 +49,9 @@ final class PublicSetlistController extends PublicShareController {
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
 	#[AnonRateLimit(limit: 300, period: 60)]
-	public function show(): DataResponse { return $this->execute(fn () => $this->shares->show($this->getToken())); }
+	public function show(mixed $afterRevision = null): DataResponse {
+		return $this->execute(fn () => $this->shares->show($this->getToken(), $afterRevision === null ? null : $this->input->id($afterRevision)));
+	}
 	#[PublicPage]
 	#[NoAdminRequired]
 	#[NoCSRFRequired]

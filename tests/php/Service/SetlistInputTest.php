@@ -24,6 +24,16 @@ final class SetlistInputTest extends TestCase {
 		self::assertSame([null, null], array_column($result, 'id'));
 	}
 
+	public function testStoresAndPreservesTranspositionByOccurrence(): void {
+		$input = new SetlistInput();
+		$transposition = ['semitones' => -2, 'accidentals' => 'flat', 'notation' => 'german'];
+		$items = $input->items([['id' => 10, 'songId' => 2, 'transposition' => $transposition]], [['id' => 10, 'song_id' => 2]], static fn () => null);
+		$stored = $items[0] + ['position' => 0];
+		self::assertSame($transposition, $input->describeItem($stored, null)['transposition']);
+		$edited = $input->items([['id' => 10, 'songId' => 2, 'notes' => 'Intro']], [$stored], static fn () => null);
+		self::assertSame($stored['transposition'], $edited[0]['transposition']);
+	}
+
 	public static function invalidItems(): array {
 		return [
 			'object' => [['a' => []], 400], 'scalar' => ['x', 400], 'too many' => [array_fill(0, 201, ['songId' => 1]), 413],
@@ -31,6 +41,8 @@ final class SetlistInputTest extends TestCase {
 			'duplicate occurrence' => [[['id' => 10, 'songId' => 2], ['id' => 10, 'songId' => 2]], 400],
 			'changed reference' => [[['id' => 10, 'songId' => 3]], 400],
 			'unknown field' => [[['songId' => 2, 'content' => 'secret']], 400],
+			'invalid semitones' => [[['songId' => 2, 'transposition' => ['semitones' => 12, 'accidentals' => 'auto', 'notation' => 'international']]], 400],
+			'invalid notation' => [[['songId' => 2, 'transposition' => ['semitones' => 0, 'accidentals' => 'auto', 'notation' => 'other']]], 400],
 			'bad note' => [[['songId' => 2, 'notes' => []]], 400],
 			'long note' => [[['songId' => 2, 'notes' => str_repeat('ä', 1001)]], 400],
 			'control note' => [[['songId' => 2, 'notes' => "a\0b"]], 400],

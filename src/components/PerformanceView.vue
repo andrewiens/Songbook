@@ -3,12 +3,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import SongSheet from './SongSheet.vue'
-import type { ChordDisplay, Transposition } from '../chordpro/transpose'
+import { originalTransposition, type ChordDisplay, type Transposition } from '../chordpro/transpose'
 import SetlistSongPicker from './SetlistSongPicker.vue'
 import { LibraryApiError, openSong, type Song, type SongContent } from '../services/libraryApi'
 import { openSetlist, saveSetlist, type ItemInput, type Setlist } from '../services/setlistApi'
 import { openSharedSetlist, openSharedSong, saveSharedSetlist } from '../services/shareApi'
 import { useSetlistDrag } from '../composables/useSetlistDrag'
+import { useSetlistRefresh } from '../composables/useSetlistRefresh'
 
 const props = defineProps<{ setlistId: number; startItemId?: number; publicToken?: string }>()
 const emit = defineEmits<{ close: []; updated: [setlist: Setlist] }>()
@@ -40,7 +41,8 @@ let compactQuery: MediaQueryList | undefined
 const setlist = ref<Setlist>()
 const index = ref(0)
 const song = ref<SongContent>()
-const transpositions = ref<Record<number, Transposition>>({})
+const defaultTransposition = originalTransposition()
+const capoFrets = ref<Partial<Record<number, number>>>({})
 const loading = ref(true)
 const listError = ref('')
 const songError = ref('')
@@ -219,6 +221,27 @@ async function saveItems(items: ItemInput[], message: string, notifyAddition = f
   } finally { setlistSaving.value = false }
 }
 function inputs(): ItemInput[] { return (setlist.value?.items ?? []).map(({ id, songId, notes }) => ({ id, songId, notes })) }
+async function changeTransposition(transposition: Transposition): Promise<void> {
+  const id = current.value?.id
+  if (id === undefined || !editable.value || closing.value) return
+  await saveItems(inputs().map(item => item.id === id ? { ...item, transposition } : item), 'Transposition gespeichert.')
+}
+useSetlistRefresh(
+  () => listBusy.value || stale.value || closing.value || drag.value ? undefined : setlist.value,
+  result => {
+    const previousId = current.value?.id
+    const position = result.items.findIndex(item => item.id === previousId)
+    setlist.value = result
+    if (position >= 0) index.value = position
+    else if (result.items.length) void showSong(Math.min(index.value, result.items.length - 1))
+    else {
+      request?.abort()
+      song.value = undefined; loading.value = false; index.value = 0
+    }
+    emit('updated', result)
+  },
+  () => props.publicToken,
+)
 async function addSong(song: Song): Promise<void> {
   if (count.value >= 200) return
   await saveItems([...inputs(), { songId: song.id, notes: '' }], `„${song.title}“ hinzugefügt und gespeichert.`, true)
@@ -456,6 +479,19 @@ onBeforeUnmount(() => {
               </select>
             </div>
             <div ref="displayControls" />
+            <div
+              v-if="displayOpen && changeError"
+              class="songbook-error"
+              role="alert"
+            >
+              <p>{{ changeError }}</p>
+              <NcButton
+                :disabled="listBusy"
+                @click="load(true)"
+              >
+                Aktuellen Stand laden
+              </NcButton>
+            </div>
           </section>
         </header>
         <div class="songbook-performance-body">
@@ -698,14 +734,18 @@ onBeforeUnmount(() => {
                 </div>
                 <SongSheet
                   v-else-if="song"
+                  v-model:capo-fret="capoFrets[current.id]"
                   :class="{ 'songbook-sheet-two-columns': columns === 2 }"
                   :song-id="song.id"
                   :controls-target="displayControls"
                   :chord-display="chordDisplay"
-                  :transposition="transpositions[current.id]"
+                  :transposition="current.transposition ?? defaultTransposition"
+                  :hide-transposition="!setlist?.canEdit"
+                  :transposition-disabled="!editable || closing"
+                  capo-enabled
                   :content="song.content"
                   :filename="song.filename"
-                  @update:transposition="transpositions[current.id] = $event"
+                  @update:transposition="changeTransposition"
                 />
               </template>
               <p

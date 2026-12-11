@@ -107,9 +107,10 @@ final class SetlistShareService {
 		return [$share, $snapshot, $folder];
 	}
 
-	public function show(string $token): array {
+	public function show(string $token, ?int $afterRevision = null): array {
 		[$share, $snapshot, $folder] = $this->context($token);
 		$row = $snapshot['row']; $metadata = []; $items = [];
+		if ($afterRevision === (int)$row['revision']) { return ['setlist' => null]; }
 		foreach ($snapshot['items'] as $item) {
 			$id = (int)$item['song_id'];
 			if (!array_key_exists($id, $metadata)) {
@@ -117,7 +118,7 @@ final class SetlistShareService {
 				catch (NotFoundException|NotPermittedException $error) { $metadata[$id] = null; }
 				catch (ApiException $error) { if (!in_array($error->getCode(), [403, 404, 413, 422], true)) { throw $error; } $metadata[$id] = null; }
 			}
-			$items[] = ['id' => (int)$item['id'], 'songId' => $id, 'position' => (int)$item['position'], 'notes' => $item['notes'], 'song' => $metadata[$id]];
+			$items[] = $this->input->describeItem($item, $metadata[$id]);
 		}
 		return ['setlist' => ['id' => (int)$row['id'], 'libraryId' => (int)$row['library_id'], 'name' => $row['name'], 'revision' => (int)$row['revision'],
 			'createdAt' => (int)$row['created_at'], 'updatedAt' => (int)$row['updated_at'], 'canEdit' => $share['permission'] === 'edit', 'canShare' => false, 'items' => $items]];

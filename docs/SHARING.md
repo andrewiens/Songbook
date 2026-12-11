@@ -18,13 +18,13 @@ Jeder mit einem Bearbeitungslink kann die freigegebene Setliste ändern. Über *
 
 ## Änderungen und Widerruf
 
-Links zeigen denselben gespeicherten Stand, keine Kopie. Bereits geöffnete Setlistenansichten übernehmen Änderungen mit **Aktuellen Stand laden**. Im Auftrittsmodus werden Reihenfolge und Notizen beim erneuten Start geladen. Bei einem Speicherfehler erscheint außerdem **Aktuellen Stand laden** direkt im Fehlerhinweis der Liedliste. Dabei bleibt die gerade angezeigte Position anhand ihrer Eintrags-ID erhalten; wurde sie entfernt, wird die nächstgelegene verbleibende Position angezeigt. Beim Liedwechsel wird die aktuelle Datei erneut angefragt.
+Links zeigen denselben gespeicherten Stand. Geöffnete Liedblätter und Auftritte rufen neuere Setlistenstände im Vordergrund automatisch ab. Bei einem Speicherfehler erscheint **Aktuellen Stand laden** im Fehlerhinweis. Im Auftritt bleibt die gerade angezeigte Position anhand ihrer Eintrags-ID erhalten. Wurde sie entfernt, wird die nächstgelegene verbleibende Position angezeigt. Beim Liedwechsel wird die aktuelle Datei erneut angefragt.
 
-Unter **Setliste teilen → Deine erstellten Links → Widerrufen** beendet der Ersteller den weiteren Zugriff über den jeweiligen Link. Jeder verwaltet seine eigenen Links. Bereits angezeigte oder vom Empfänger kopierte Inhalte lassen sich dadurch nicht zurückholen; es gibt kein Hintergrund-Polling. Beim nächsten Abruf greifen Widerruf, Ablauf und aktuelle Rechte. Löschen der Setliste entfernt auch ihre Freigaben. Beim Löschen eines Benutzerkontos entfernt Songbook die von diesem Konto erstellten Links.
+Unter **Setliste teilen → Deine erstellten Links → Widerrufen** beendet der Ersteller den weiteren Zugriff über den jeweiligen Link. Jeder verwaltet seine eigenen Links. Bereits angezeigte oder vom Empfänger kopierte Inhalte bleiben beim Empfänger. Beim nächsten Abruf greifen Widerruf, Ablauf und aktuelle Rechte. Löschen der Setliste entfernt auch ihre Freigaben. Beim Löschen eines Benutzerkontos entfernt Songbook die von diesem Konto erstellten Links.
 
 ## Tablet-Zugriff
 
-Den kopierten Link auf dem Tablet im Browser öffnen und **Auftritt starten** wählen. Schriftgröße, Positionsauswahl und Vor-/Zurück funktionieren auch ohne Anmeldung. **Transponieren** ist auch mit Ansichtslinks verfügbar und verändert nur die eigene Anzeige. [Auftrittsmodus](AUFTRITT.md) · [Transposition](TRANSPOSITION.md)
+Den kopierten Link auf dem Tablet im Browser öffnen und **Auftritt starten** wählen. Schriftgröße, Positionsauswahl und Vor-/Zurück funktionieren auch ohne Anmeldung. Mit einem Ansichtslink kannst du den Capo für deine Anzeige einstellen. Mit einem Bearbeitungslink kannst du zusätzlich die Transposition für alle Geräte speichern. [Auftrittsmodus](AUFTRITT.md) · [Transposition](TRANSPOSITION.md)
 
 Die Adresse muss vom Tablet erreichbar sein. `localhost`, `127.0.0.1` und `::1` verweisen immer auf das Gerät, auf dem der Browser läuft. Solche Links vom Mac funktionieren deshalb nicht auf einem Tablet. Songbook weist im Freigabedialog darauf hin. Für die Band die erreichbare, korrekt konfigurierte HTTPS-Adresse der Nextcloud verwenden und den Link dort erzeugen. Die App ändert weder Netzwerkfreigaben noch Nextclouds vertrauenswürdige Domains automatisch. Offline-Nutzung ist nicht enthalten.
 

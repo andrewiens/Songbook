@@ -5,7 +5,7 @@
     <name>Songbook</name>
     <summary>A shared ChordPro songbook for bands</summary>
     <description>Manage a band's ChordPro songs in a shared folder. Import and export song files, find songs by their metadata, and edit them with a live chord sheet preview. Build setlists with notes for each song position. The performance view offers touch and keyboard navigation, adjustable text size, one or two columns, and optional browser fullscreen. Transpose the display and switch between chord names, Nashville numbers, and lyrics only. Revocable public links let guests view or edit a setlist. A guest with an edit link can also add shareable songs from the setlist's library.</description>
-    <version>0.5.5</version>
+    <version>0.5.6-dev.5</version>
     <licence>AGPL-3.0-or-later</licence>
     <author>Songbook contributors</author>
     <namespace>Songbook</namespace>

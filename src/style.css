@@ -236,8 +236,10 @@ dialog.songbook-performance-dialog { position: fixed; inset: 0; width: 100vw; he
 .songbook-performance-columns { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .songbook-performance-font output { font-variant-numeric: tabular-nums; }
 .songbook-performance-columns button[aria-pressed="true"] { background: var(--color-primary-element-light); color: var(--color-primary-element-light-text); border-color: var(--color-primary-element); }
-.songbook-performance-chord-display { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
-.songbook-performance-chord-display label { font-weight: 700; margin-inline-end: auto; }
+.songbook-performance-chord-display,
+.songbook-performance-capo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
+.songbook-performance-chord-display label,
+.songbook-performance-capo label { font-weight: 700; margin-inline-end: auto; }
 .songbook-performance-display select { min-width: 0; min-height: var(--songbook-display-control-size); max-width: 100%; margin: 0; }
 .songbook-performance-display .songbook-transpose { align-items: center; gap: 4px 6px; margin: 6px 0 0; padding: 6px 0 0; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; }
 .songbook-performance-display .songbook-transpose-controls { display: contents; }

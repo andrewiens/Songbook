@@ -2,7 +2,7 @@
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { LibraryApiError, requestOcs, songContent, songListing, type SongContent, type SongListing } from './libraryApi'
-import { detail, type ItemInput, type Setlist } from './setlistApi'
+import { detail, refreshedDetail, type ItemInput, type Setlist } from './setlistApi'
 
 export interface SetlistShare { id: number; permission: 'read' | 'edit'; createdAt: number; expiresAt: number }
 export interface ShareListing { shares: SetlistShare[]; canEdit: boolean; canCreate: boolean; maxDays: number }
@@ -23,11 +23,11 @@ export function createShare(id: number, permission: 'read' | 'edit', days: numbe
 export async function revokeShare(id: number, shareId: number): Promise<void> {
   await requestOcs('delete', `setlists/${id}/shares/${shareId}`, (value): value is { deleted: true } => object(value) && value.deleted === true)
 }
-async function publicRequest<T>(token: string, path: string, validate: (value: unknown) => value is T, signal?: AbortSignal, body?: unknown): Promise<T> {
+async function publicRequest<T>(token: string, path: string, validate: (value: unknown) => value is T, signal?: AbortSignal, body?: unknown, params?: Record<string, number>): Promise<T> {
   if (!/^[a-f0-9]{64}$/u.test(token)) throw new LibraryApiError(404)
   try {
     const url = generateUrl(`/apps/songbook/s/${token}/${path}`)
-    const config = { signal, timeout: 30000, headers: { Accept: 'application/json' } }
+    const config = { signal, params, timeout: 30000, headers: { Accept: 'application/json' } }
     const response = body === undefined ? await axios.get(url, config) : await axios.put(url, body, config)
     if (!validate(response.data)) throw new LibraryApiError(502)
     return response.data
@@ -38,6 +38,9 @@ async function publicRequest<T>(token: string, path: string, validate: (value: u
 }
 export async function openSharedSetlist(token: string, signal?: AbortSignal): Promise<Setlist> {
   return (await publicRequest(token, 'setlist', detail, signal)).setlist
+}
+export async function refreshSharedSetlist(token: string, afterRevision: number, signal: AbortSignal): Promise<Setlist | null> {
+  return (await publicRequest(token, 'setlist', refreshedDetail, signal, undefined, { afterRevision })).setlist
 }
 export async function saveSharedSetlist(token: string, revision: number, name: string, items: ItemInput[]): Promise<Setlist> {
   return (await publicRequest(token, 'setlist', detail, undefined, { revision, name, items })).setlist
