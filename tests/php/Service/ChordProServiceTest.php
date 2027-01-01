@@ -13,7 +13,7 @@ final class ChordProServiceTest extends TestCase {
 	public function testReadsAliasesAndFirstNonemptyMetadataWithoutChangingTheSource(): void {
 		$source = "\xEF\xBB\xBF{t: }\r\n{t: Grüße}\r\n{title: Second title}\r\n{artist: Band}\r\n{KEY: F#m}\r\n{future: <script>}\r\nA [D]line\r\n";
 		$original = $source;
-		self::assertSame(['title' => 'Grüße', 'artist' => 'Band', 'musical_key' => 'F#m'],
+		self::assertSame(['title' => 'Grüße', 'artist' => 'Band', 'musical_key' => 'F#m', 'capo' => 0],
 			(new ChordProService())->metadata($source, 'original.CHO'));
 		self::assertSame($original, $source);
 	}
@@ -27,8 +27,13 @@ final class ChordProServiceTest extends TestCase {
 	}
 
 	public function testWhitespaceSeparatedMetadataMatchesFrontend(): void {
-		self::assertSame(['title' => 'Test', 'artist' => 'Band', 'musical_key' => 'Bb'],
+		self::assertSame(['title' => 'Test', 'artist' => 'Band', 'musical_key' => 'Bb', 'capo' => 0],
 			(new ChordProService())->metadata("{t Test}\n{artist Band}\n{key Bb}", 'file.cho'));
+	}
+
+	public function testIndexesFirstValidFileCapoForTheSoundingSetlistKey(): void {
+		$metadata = (new ChordProService())->metadata("{capo: 25}\n{capo: -2}\n{CAPO 2}\n{capo: 3}", 'file.cho');
+		self::assertSame(2, $metadata['capo']);
 	}
 
 	public static function invalidNames(): array {

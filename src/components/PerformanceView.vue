@@ -2,16 +2,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
+import SongEditor from './SongEditor.vue'
 import SongSheet from './SongSheet.vue'
 import { originalTransposition, type ChordDisplay, type Transposition } from '../chordpro/transpose'
 import SetlistSongPicker from './SetlistSongPicker.vue'
 import { LibraryApiError, openSong, type Song, type SongContent } from '../services/libraryApi'
-import { openSetlist, saveSetlist, type ItemInput, type Setlist } from '../services/setlistApi'
-import { openSharedSetlist, openSharedSong, saveSharedSetlist } from '../services/shareApi'
+import { openSetlist, type ItemInput, type Setlist } from '../services/setlistApi'
+import { itemInput, positionKey, saveLiveChange, saveRevision, type LiveChange } from '../services/setlistSync'
+import { openSharedSetlist, openSharedSong } from '../services/shareApi'
 import { useSetlistDrag } from '../composables/useSetlistDrag'
+import { usePerformancePosition, type PositionMode } from '../composables/usePerformancePosition'
+import { useSetlistAdditions } from '../composables/useSetlistAdditions'
 import { useSetlistRefresh } from '../composables/useSetlistRefresh'
+import { accessDenied, connectionFailed, usePerformanceCache } from '../composables/usePerformanceCache'
+import type { OfflinePerformance } from '../services/performanceCache'
+import { draftGuardContainer, leaveRequested } from '../state/editor'
 
-const props = defineProps<{ setlistId: number; startItemId?: number; publicToken?: string }>()
+const props = defineProps<{ setlistId: number; startItemId?: number; publicToken?: string; offlinePerformance?: OfflinePerformance }>()
 const emit = defineEmits<{ close: []; updated: [setlist: Setlist] }>()
 const dialog = ref<HTMLDialogElement>()
 const screen = ref<HTMLElement>()
@@ -31,16 +38,19 @@ const setlistSaving = ref(false)
 const stale = ref(false)
 const changeError = ref('')
 const changeNotice = ref('')
-const addNotice = ref('')
-let noticeTimer: ReturnType<typeof setTimeout> | undefined
-function clearAddNotice(): void { clearTimeout(noticeTimer); addNotice.value = '' }
+const online = ref(navigator.onLine)
+const usingOfflineCopy = ref(false)
+const offline = computed(() => Boolean(props.offlinePerformance) || !online.value || usingOfflineCopy.value)
 const includedSongIds = computed(() => setlist.value?.items.map(item => item.songId) ?? [])
 const listBusy = computed(() => setlistLoading.value || setlistSaving.value)
-const editable = computed(() => Boolean(setlist.value?.canEdit) && !listBusy.value && !stale.value)
+const editable = computed(() => Boolean(setlist.value?.canEdit) && !offline.value && !listBusy.value && !stale.value)
 let compactQuery: MediaQueryList | undefined
 const setlist = ref<Setlist>()
+const { addNotice, announceAdditions, clearAddNotice } = useSetlistAdditions(() => setlist.value)
 const index = ref(0)
 const song = ref<SongContent>()
+const editingSong = ref(false)
+const editor = ref<InstanceType<typeof SongEditor>>()
 const defaultTransposition = originalTransposition()
 const capoFrets = ref<Partial<Record<number, number>>>({})
 const loading = ref(true)
@@ -87,6 +97,7 @@ const current = computed(() => setlist.value?.items[index.value])
 const next = computed(() => setlist.value?.items[index.value + 1])
 const count = computed(() => setlist.value?.items.length ?? 0)
 const currentTitle = computed(() => song.value?.title || current.value?.song?.title || 'Lied nicht verfügbar')
+const canEditSong = computed(() => !offline.value && !props.publicToken && !!song.value?.canEdit)
 const { drag, startDrag, dragOver, finishDrag, cancelDrag } = useSetlistDrag(
   () => itemList.value,
   () => menuOpen.value && sorting.value && !adding.value && editable.value && count.value > 1,
@@ -95,6 +106,27 @@ const { drag, startDrag, dragOver, finishDrag, cancelDrag } = useSetlistDrag(
 let request: AbortController | undefined
 let listRequest: AbortController | undefined
 let active = true
+const fetchSong = (id: number, signal: AbortSignal) => props.publicToken ? openSharedSong(props.publicToken, id, signal) : openSong(id, signal)
+const cache = usePerformanceCache(props.setlistId, props.publicToken, fetchSong, props.offlinePerformance)
+const { offlineUrl, progress: offlineProgress } = cache
+watch(setlist, result => {
+  if (result && !offline.value) void cache.prepare(result, song.value)
+}, { flush: 'post' })
+
+function updateConnection(): void {
+  online.value = navigator.onLine
+  if (online.value && usingOfflineCopy.value && !props.offlinePerformance) void load(true)
+}
+function reloadSong(): void {
+  if (usingOfflineCopy.value && online.value && !props.offlinePerformance) void load(true)
+  else void showSong(index.value)
+}
+
+async function cachedSong(id: number): Promise<SongContent | undefined> {
+  const entry = cache.copy.value ?? await cache.read()
+  if (!entry || (entry.expiresAt && entry.expiresAt * 1000 <= Date.now())) return undefined
+  return entry.songs[id]
+}
 
 function syncMenuLayout(): void { compactMenu.value = compactQuery?.matches ?? false }
 function focusMenuToggle(): void { screen.value?.querySelector<HTMLButtonElement>('.songbook-performance-menu-toggle')?.focus() }
@@ -135,7 +167,14 @@ function toggleDisplay(): void {
   displayOpen.value = true
   focusDisplayToggle()
 }
-function cancelDialog(): void { if (menuOptionsOpen.value) closeMenuOptions(); else if (displayOpen.value) closeDisplay(); else if (menuOpen.value) closeMenu(); else void close() }
+function cancelDialog(): void {
+  if (leaveRequested.value) return
+  if (editingSong.value) void editor.value?.close()
+  else if (menuOptionsOpen.value) closeMenuOptions()
+  else if (displayOpen.value) closeDisplay()
+  else if (menuOpen.value) closeMenu()
+  else void close()
+}
 watch([menuOpen, index], async () => {
   if (!menuOpen.value) return
   await nextTick()
@@ -146,7 +185,32 @@ function changeFont(delta: number): void {
   fontSize.value = Math.max(16, Math.min(40, fontSize.value + delta))
   try { localStorage.setItem(fontKey, String(fontSize.value)) } catch { /* In-memory preference still works. */ }
 }
-async function showSong(position: number): Promise<void> {
+async function editSong(): Promise<void> {
+  if (!canEditSong.value || listBusy.value || closing.value) return
+  displayOpen.value = false
+  cancelDrag()
+  // The confirmation must be inside both the native modal and the fullscreen target.
+  draftGuardContainer.value = '#songbook-performance-screen'
+  editingSong.value = true
+  await nextTick()
+  editor.value?.focusSource()
+}
+async function returnToPerformance(): Promise<void> {
+  draftGuardContainer.value = undefined
+  editingSong.value = false
+  await nextTick()
+  focusDisplayToggle()
+}
+function acceptSong(updated: SongContent): void {
+  song.value = updated
+  if (!setlist.value) return
+  const { id, fileId, filename, title, artist, key, capo, version } = updated
+  const summary: Song = { id, fileId, filename, title, artist, key, capo, version }
+  const items = setlist.value.items.map(item => item.songId === id ? { ...item, song: summary } : item)
+  setlist.value = { ...setlist.value, items }
+  emit('updated', setlist.value)
+}
+async function showSong(position: number, retryOnline = false): Promise<void> {
   const item = setlist.value?.items[position]
   if (!item) return
   request?.abort()
@@ -154,11 +218,25 @@ async function showSong(position: number): Promise<void> {
   index.value = position; song.value = undefined; songError.value = ''; loading.value = true
   if (sheetArea.value) sheetArea.value.scrollTop = 0
   try {
-    const result = props.publicToken ? await openSharedSong(props.publicToken, item.songId, pending.signal) : await openSong(item.songId, pending.signal)
-    if (active && !pending.signal.aborted) song.value = result
+    let result: SongContent | undefined
+    if (!props.offlinePerformance && online.value && (!offline.value || retryOnline)) {
+      try {
+        result = await fetchSong(item.songId, pending.signal)
+      } catch (cause) {
+        if (pending.signal.aborted) return
+        if (accessDenied(cause)) void cache.invalidate()
+        if (!connectionFailed(cause)) throw cause
+        usingOfflineCopy.value = true
+      }
+    }
+    result ??= await cachedSong(item.songId)
+    if (active && !pending.signal.aborted) {
+      song.value = result
+      if (!result) songError.value = 'Für dieses Lied ist keine Offline-Kopie verfügbar.'
+    }
   } catch (cause) {
     if (active && !pending.signal.aborted) {
-      songError.value = cause instanceof LibraryApiError && [403, 404].includes(cause.status)
+      songError.value = accessDenied(cause)
         ? 'Dieses Lied ist nicht mehr verfügbar. Du kannst es überspringen oder erneut laden.'
         : 'Das Lied konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.'
     }
@@ -180,75 +258,101 @@ async function load(preserve = false): Promise<void> {
   changeError.value = ''; changeNotice.value = ''; adding.value = false; sorting.value = false; menuOptionsOpen.value = false
   song.value = undefined; setlist.value = undefined
   try {
-    const result = props.publicToken ? await openSharedSetlist(props.publicToken, pending.signal) : await openSetlist(props.setlistId, pending.signal)
+    let result: Setlist | undefined
+    if (!props.offlinePerformance && online.value) {
+      try {
+        result = props.publicToken ? await openSharedSetlist(props.publicToken, pending.signal) : await openSetlist(props.setlistId, pending.signal)
+      } catch (cause) {
+        if (pending.signal.aborted) return
+        if (accessDenied(cause)) void cache.invalidate()
+        if (!connectionFailed(cause)) throw cause
+      }
+    }
+    usingOfflineCopy.value = !result
+    result ??= (await cache.read())?.setlist
     if (!active || pending.signal.aborted) return
+    if (!result) throw new Error('Kein gespeicherter Auftritt')
     setlist.value = result; stale.value = false; setlistLoading.value = false
     const start = result.items.findIndex(item => item.id === previousId)
     index.value = start < 0 ? Math.max(0, Math.min(previousIndex, result.items.length - 1)) : start
-    emit('updated', result)
+    if (!usingOfflineCopy.value) emit('updated', result)
     if (result.items.length) await showSong(index.value)
     else loading.value = false
     if (active && !pending.signal.aborted && preserve) changeNotice.value = 'Setliste aktualisiert.'
   } catch {
-    if (active && !pending.signal.aborted) { listError.value = 'Die Setliste kann nicht geöffnet werden. Prüfe deine Verbindung und die Freigabe.'; loading.value = false }
+    if (active && !pending.signal.aborted) {
+      listError.value = offline.value
+        ? 'Für diese Setliste ist keine Offline-Kopie verfügbar.'
+        : 'Die Setliste kann nicht geöffnet werden. Prüfe deine Verbindung und die Freigabe.'
+      loading.value = false
+    }
   } finally { if (active && !pending.signal.aborted) setlistLoading.value = false }
 }
-async function saveItems(items: ItemInput[], message: string, notifyAddition = false): Promise<void> {
+async function saveItems(change: LiveChange | ItemInput[], message: string): Promise<void> {
   const original = setlist.value
   if (!original || !editable.value) return
-  if (notifyAddition) clearAddNotice()
-  const previousId = current.value?.id
+  const localAppend = 'songId' in change
+  if (localAppend) clearAddNotice()
   setlistSaving.value = true; changeError.value = ''; changeNotice.value = ''
   try {
-    const result = props.publicToken ? await saveSharedSetlist(props.publicToken, original.revision, original.name, items)
-      : await saveSetlist(original.id, original.revision, original.name, items)
+    const result = Array.isArray(change)
+      ? await saveRevision(original, props.publicToken, original.name, change)
+      : await saveLiveChange(original, props.publicToken, change)
     if (!active) return
-    setlist.value = result
-    const position = result.items.findIndex(item => item.id === previousId)
-    index.value = position < 0 ? 0 : position
-    emit('updated', result)
-    if (notifyAddition) {
-      addNotice.value = message
-      noticeTimer = setTimeout(clearAddNotice, 4000)
-    } else changeNotice.value = message
-    if (position < 0 && result.items.length) await showSong(0)
+    synchronize(result, localAppend ? message : undefined)
+    if (!localAppend) changeNotice.value = message
   } catch (cause) {
     if (!active) return
     stale.value = true
     changeError.value = cause instanceof LibraryApiError && cause.status === 409
-      ? 'Die Setliste wurde inzwischen geändert. Bitte den aktuellen Stand laden und die Änderung erneut ausführen.'
+      ? 'Die Setliste wurde inzwischen geändert. Prüfe den aktuellen Stand und wiederhole deine Änderung bei Bedarf.'
       : 'Die Änderung konnte nicht bestätigt werden. Bitte den aktuellen Stand laden und Verbindung sowie Berechtigung prüfen.'
   } finally { setlistSaving.value = false }
 }
-function inputs(): ItemInput[] { return (setlist.value?.items ?? []).map(({ id, songId, notes }) => ({ id, songId, notes })) }
 async function changeTransposition(transposition: Transposition): Promise<void> {
   const id = current.value?.id
   if (id === undefined || !editable.value || closing.value) return
-  await saveItems(inputs().map(item => item.id === id ? { ...item, transposition } : item), 'Transposition gespeichert.')
+  await saveItems({ id, transposition }, 'Transposition gespeichert.')
 }
+function synchronize(result: Setlist, addConfirmation?: string): void {
+  announceAdditions(result, { localAppend: addConfirmation !== undefined, confirmation: addConfirmation })
+  const previousId = current.value?.id
+  const position = result.items.findIndex(item => item.id === previousId)
+  setlist.value = result
+  stale.value = false
+  if (position >= 0) index.value = position
+  else if (result.items.length) void showSong(Math.min(index.value, result.items.length - 1))
+  else {
+    request?.abort()
+    song.value = undefined; loading.value = false; index.value = 0
+  }
+  emit('updated', result)
+}
+const { mode: positionMode, changeMode, receivePosition, followedIndex, follow, message: positionMessage } = usePerformancePosition(
+  props.setlistId, props.publicToken, () => setlist.value, () => current.value?.id, () => offline.value,
+  position => { void showSong(position) },
+)
 useSetlistRefresh(
-  () => listBusy.value || stale.value || closing.value || drag.value ? undefined : setlist.value,
-  result => {
-    const previousId = current.value?.id
-    const position = result.items.findIndex(item => item.id === previousId)
-    setlist.value = result
-    if (position >= 0) index.value = position
-    else if (result.items.length) void showSong(Math.min(index.value, result.items.length - 1))
-    else {
-      request?.abort()
-      song.value = undefined; loading.value = false; index.value = 0
-    }
-    emit('updated', result)
-  },
+  () => props.offlinePerformance || !online.value || listBusy.value || editingSong.value || closing.value || drag.value ? undefined : setlist.value,
+  synchronize,
   () => props.publicToken,
+  () => { void cache.invalidate() },
+  () => {
+    stale.value = false
+    if (usingOfflineCopy.value) {
+      usingOfflineCopy.value = false
+      if (songError.value) void showSong(index.value)
+    }
+  },
+  receivePosition,
 )
 async function addSong(song: Song): Promise<void> {
   if (count.value >= 200) return
-  await saveItems([...inputs(), { songId: song.id, notes: '' }], `„${song.title}“ hinzugefügt und gespeichert.`, true)
+  await saveItems({ songId: song.id }, `„${song.title}“ hinzugefügt und gespeichert.`)
 }
 async function moveSong(from: number, to: number): Promise<void> {
   if (!sorting.value || !editable.value || from < 0 || to < 0 || from >= count.value || to >= count.value || from === to) return
-  const items = inputs()
+  const items = setlist.value!.items.map(itemInput)
   items.splice(to, 0, items.splice(from, 1)[0]!)
   await saveItems(items, 'Reihenfolge gespeichert.')
 }
@@ -279,8 +383,43 @@ async function close(): Promise<void> {
   try { if (document.fullscreenElement === screen.value) await document.exitFullscreen() } catch { /* Always keep an exit from the reading view. */ }
   emit('close')
 }
+let swipeStart: { x: number; y: number; touchId: number; itemId: number } | undefined
+function cancelSwipe(): void { swipeStart = undefined }
+function canSwipe(): boolean {
+  return !listBusy.value && !editingSong.value && !closing.value && !(menuOpen.value && compactMenu.value)
+    && (window.visualViewport?.scale ?? 1) <= 1
+}
+function startSwipe(event: TouchEvent): void {
+  cancelSwipe()
+  if (event.touches.length !== 1 || !current.value || !canSwipe()) return
+  const target = event.target
+  if (!(target instanceof Element) || target.closest('button, a, input, select, textarea, [contenteditable="true"]')) return
+  // Wide lines and tablature need horizontal scrolling of their own.
+  const line = target.closest('.songbook-sheet-line, .songbook-sheet-literal')
+  if (line && line.scrollWidth > line.clientWidth) return
+  const touch = event.touches[0]
+  swipeStart = { x: touch.clientX, y: touch.clientY, touchId: touch.identifier, itemId: current.value.id }
+}
+function finishSwipe(event: TouchEvent): void {
+  const start = swipeStart
+  cancelSwipe()
+  if (!start || event.touches.length || event.changedTouches.length !== 1 || !canSwipe()) return
+  const touch = event.changedTouches[0]
+  if (touch.identifier !== start.touchId || current.value?.id !== start.itemId) return
+  const dx = touch.clientX - start.x
+  const dy = touch.clientY - start.y
+  if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy)) return
+  void showSong(index.value + (dx < 0 ? 1 : -1))
+}
 function keyboard(event: KeyboardEvent): void {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || event.isComposing) return
+  if (editingSong.value) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      if (!leaveRequested.value) void editor.value?.close()
+    }
+    return
+  }
   if (event.key === 'Escape' && menuOptionsOpen.value) { event.preventDefault(); closeMenuOptions(); return }
   if (event.key === 'Escape' && displayOpen.value) { event.preventDefault(); closeDisplay(); return }
   if (event.key === 'Escape' && menuOpen.value) { event.preventDefault(); closeMenu(); return }
@@ -299,13 +438,17 @@ onMounted(() => {
   fullscreenSupported.value = Boolean(document.fullscreenEnabled && screen.value?.requestFullscreen)
   document.addEventListener('fullscreenchange', syncFullscreen)
   window.addEventListener('beforeunload', protectSave)
+  window.addEventListener('online', updateConnection)
+  window.addEventListener('offline', updateConnection)
   void load()
 })
 onBeforeUnmount(() => {
-  clearAddNotice()
+  if (editingSong.value) draftGuardContainer.value = undefined
   active = false; request?.abort(); listRequest?.abort()
   document.removeEventListener('fullscreenchange', syncFullscreen)
   window.removeEventListener('beforeunload', protectSave)
+  window.removeEventListener('online', updateConnection)
+  window.removeEventListener('offline', updateConnection)
   compactQuery?.removeEventListener('change', syncMenuLayout)
   if (document.fullscreenElement === screen.value) void document.exitFullscreen().catch(() => {})
   if (dialog.value?.open) dialog.value.close()
@@ -322,13 +465,17 @@ onBeforeUnmount(() => {
       @keydown="keyboard"
     >
       <div
+        id="songbook-performance-screen"
         ref="screen"
         class="songbook-performance"
         :style="{ '--songbook-stage-font': `${fontSize}px` }"
         @click.capture="dismissMenuOptions"
         @focusin="dismissMenuOptions"
       >
-        <header class="songbook-performance-header">
+        <header
+          v-show="!editingSong"
+          class="songbook-performance-header"
+        >
           <div class="songbook-performance-heading">
             <NcButton
               class="songbook-performance-menu-toggle"
@@ -460,6 +607,43 @@ onBeforeUnmount(() => {
                 </NcButton>
               </div>
             </div>
+            <div
+              v-if="setlist && !offlinePerformance"
+              class="songbook-performance-sync"
+            >
+              <label for="songbook-performance-sync">Liedwechsel</label>
+              <select
+                id="songbook-performance-sync"
+                :value="positionMode"
+                aria-describedby="songbook-performance-sync-hint"
+                @change="changeMode(($event.target as HTMLSelectElement).value as PositionMode)"
+              >
+                <option value="off">
+                  Aus
+                </option>
+                <option
+                  value="follow"
+                  :disabled="offline"
+                >
+                  Folgen
+                </option>
+                <option
+                  v-if="setlist.canEdit"
+                  value="lead"
+                  :disabled="!current || !editable"
+                >
+                  Leiten
+                </option>
+              </select>
+              <p
+                id="songbook-performance-sync-hint"
+                class="songbook-muted"
+              >
+                {{ offline ? 'Gemeinsame Liedwechsel brauchen eine Verbindung.' : setlist.canEdit
+                  ? 'Wähle „Leiten“ auf einem Gerät und „Folgen“ auf den anderen.'
+                  : 'Mit „Folgen“ wechselst du automatisch zum Lied der Leitung.' }}
+              </p>
+            </div>
             <div class="songbook-performance-chord-display">
               <label for="songbook-performance-chord-display">Akkorddarstellung</label>
               <select
@@ -492,9 +676,71 @@ onBeforeUnmount(() => {
                 Aktuellen Stand laden
               </NcButton>
             </div>
+            <div
+              v-if="canEditSong"
+              class="songbook-performance-display-actions"
+            >
+              <NcButton
+                class="songbook-performance-edit"
+                :disabled="listBusy || closing"
+                @click="editSong"
+              >
+                Lied bearbeiten
+              </NcButton>
+            </div>
           </section>
         </header>
-        <div class="songbook-performance-body">
+        <div
+          v-if="!editingSong && (positionMode !== 'off' || positionMessage)"
+          class="songbook-performance-sync-status"
+          role="status"
+        >
+          <template v-if="positionMessage">
+            {{ positionMessage }}
+            <NcButton
+              variant="tertiary"
+              aria-label="Hinweis schließen"
+              @click="positionMessage = ''"
+            >
+              ×
+            </NcButton>
+          </template>
+          <template v-else-if="offline">
+            Liedwechsel pausiert
+          </template>
+          <template v-else-if="positionMode === 'lead'">
+            Du leitest die Liedwechsel.
+          </template>
+          <template v-else-if="followedIndex < 0">
+            Warte auf die Leitung …
+          </template>
+          <NcButton
+            v-else-if="followedIndex !== index"
+            variant="tertiary"
+            @click="follow"
+          >
+            Zurück zur Leitung · Position {{ followedIndex + 1 }}
+          </NcButton>
+          <template v-else>
+            Du folgst der Liedauswahl.
+          </template>
+        </div>
+        <div
+          v-if="!editingSong && (offline || offlineProgress)"
+          class="songbook-performance-offline"
+        >
+          <span role="status">{{ offline ? 'Offline · Gespeicherter Stand' : offlineProgress }}</span>
+          <a
+            v-if="offlineUrl"
+            :href="offlineUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Offline öffnen</a>
+        </div>
+        <div
+          v-show="!editingSong"
+          class="songbook-performance-body"
+        >
           <nav
             v-if="menuOpen"
             id="songbook-performance-menu"
@@ -505,7 +751,7 @@ onBeforeUnmount(() => {
             <header class="songbook-performance-menu-heading">
               <h2>{{ setlist?.name || 'Liedliste' }}</h2>
               <div
-                v-if="setlist?.canEdit"
+                v-if="setlist?.canEdit && !offline"
                 ref="menuOptions"
                 class="songbook-performance-menu-options"
                 @keydown.down.stop.prevent="openMenuOptions"
@@ -595,7 +841,7 @@ onBeforeUnmount(() => {
               >
                 {{ setlistSaving ? 'Setliste wird gespeichert …' : changeNotice }}
               </p>
-              <template v-if="adding && setlist?.canEdit">
+              <template v-if="adding && setlist?.canEdit && !offline">
                 <NcButton @click="adding = false">
                   Liedliste anzeigen
                 </NcButton>
@@ -621,7 +867,7 @@ onBeforeUnmount(() => {
                   :class="{ 'songbook-drop-target': drag?.moved && drag.target === item.id, 'songbook-dragging': drag?.moved && drag.key === item.id }"
                 >
                   <button
-                    v-if="sorting && setlist?.canEdit"
+                    v-if="sorting && setlist?.canEdit && !offline"
                     type="button"
                     class="songbook-drag"
                     :disabled="!editable"
@@ -647,7 +893,7 @@ onBeforeUnmount(() => {
                     <span class="songbook-performance-menu-number">{{ position + 1 }}.</span>
                     <span class="songbook-performance-menu-text">
                       <strong>{{ item.song?.title || 'Lied nicht verfügbar' }}</strong>
-                      <small v-if="item.notes">{{ item.notes }}</small>
+                      <small v-if="item.notes || positionKey(item)">{{ [positionKey(item), item.notes].filter(Boolean).join(' · ') }}</small>
                     </span>
                   </button>
                 </li>
@@ -660,7 +906,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <div
-              v-if="setlist?.canEdit"
+              v-if="setlist?.canEdit && !offline"
               class="songbook-performance-menu-actions"
             >
               <NcButton
@@ -689,6 +935,10 @@ onBeforeUnmount(() => {
               :aria-busy="loading"
               tabindex="0"
               aria-label="Aktuelles Lied"
+              @touchstart.passive="startSwipe"
+              @touchend.passive="finishSwipe"
+              @touchcancel="cancelSwipe"
+              @scroll.passive="cancelSwipe"
             >
               <p
                 v-if="fullscreenError"
@@ -740,7 +990,7 @@ onBeforeUnmount(() => {
                   :controls-target="displayControls"
                   :chord-display="chordDisplay"
                   :transposition="current.transposition ?? defaultTransposition"
-                  :hide-transposition="!setlist?.canEdit"
+                  :hide-transposition="!setlist?.canEdit || offline"
                   :transposition-disabled="!editable || closing"
                   capo-enabled
                   :content="song.content"
@@ -807,7 +1057,7 @@ onBeforeUnmount(() => {
                 variant="tertiary"
                 aria-label="Lied neu laden"
                 title="Lied neu laden"
-                @click="showSong(index)"
+                @click="reloadSong"
               >
                 <svg
                   width="20"
@@ -823,6 +1073,21 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div
+          v-if="editingSong && song && setlist"
+          class="songbook-performance-editor"
+        >
+          <SongEditor
+            ref="editor"
+            :song="song"
+            :library-id="setlist.libraryId"
+            initial-editing
+            in-performance
+            @close="returnToPerformance"
+            @saved="acceptSong"
+          />
+        </div>
+        <div
+          v-show="!editingSong"
           class="songbook-performance-toast"
           role="status"
           aria-live="polite"

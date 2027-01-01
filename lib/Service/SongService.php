@@ -27,7 +27,7 @@ final class SongService {
 	private function describe(array $row): array {
 		return [
 			'id' => (int)$row['id'], 'fileId' => (int)$row['file_id'], 'filename' => $row['filename'],
-			'title' => $row['title'], 'artist' => $row['artist'], 'key' => $row['musical_key'], 'version' => $row['version'],
+			'title' => $row['title'], 'artist' => $row['artist'], 'key' => $row['musical_key'], 'capo' => (int)$row['capo'], 'version' => $row['version'],
 		];
 	}
 
@@ -62,7 +62,7 @@ final class SongService {
 			$filename = $file->getName();
 			$row = $this->catalog->indexedSong($libraryId, (int)$file->getId());
 			$content = null;
-			if ($includeContent || $row === null || $row['version'] !== $version || $row['filename'] !== $filename) {
+			if ($includeContent || !isset($row['capo']) || $row['version'] !== $version || $row['filename'] !== $filename) {
 				$content = $this->readContent($file);
 				$row = $this->catalog->saveSong($libraryId, (int)$file->getId(),
 					$this->chordpro->metadata($content, $filename) + ['filename' => $filename, 'version' => $version]);

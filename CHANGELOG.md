@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.6] - 2027-01-01
+
+### Added
+
+- Swipe left or right on the performance sheet to change songs.
+- Lead or follow song changes on other devices during a performance.
+- Show a brief notification when someone adds a song to the open setlist.
+- Save performances for offline use and show a QR code for setlist share links.
+
+### Changed
+
+- Sync setlist edits while preserving local drafts and the current reading position.
+- Store transposition per setlist position and show capo-adjusted keys.
+- Edit writable songs within performance mode.
+
 ## [0.5.5] - 2026-12-08
 
 ### Added

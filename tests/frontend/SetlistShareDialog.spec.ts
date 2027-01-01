@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { renderSVG } from 'uqr'
 import SetlistShareDialog from '../../src/components/SetlistShareDialog.vue'
 import { createShare, listShares, revokeShare } from '../../src/services/shareApi'
 import { LibraryApiError } from '../../src/services/libraryApi'
@@ -29,9 +30,32 @@ it('creates an edit link only when chosen and removes its URL after revocation',
   await open(); await wrapper.get('#songbook-share-permission').setValue('edit')
   await wrapper.get('#songbook-share-days').setValue('7'); await click('Link erstellen')
   expect(createShare).toHaveBeenCalledWith(7, 'edit', 7)
+  await click('QR-Code anzeigen')
   await click('Widerrufen')
   expect(revokeShare).toHaveBeenCalledWith(7, 5)
   expect(wrapper.find('#songbook-share-link').exists()).toBe(false)
+  expect(wrapper.find('#songbook-share-qr img').exists()).toBe(false)
+})
+it('shows the QR code for the exact new share URL on request', async () => {
+  const editUrl = 'https://songbook.example/apps/songbook/s/' + 'b'.repeat(64)
+  vi.mocked(createShare).mockResolvedValueOnce({ share, url })
+    .mockResolvedValueOnce({ share: { ...share, id: 6, permission: 'edit' }, url: editUrl })
+  await open()
+  await click('Link erstellen')
+  expect(wrapper.find('#songbook-share-qr img').exists()).toBe(false)
+  await click('QR-Code anzeigen')
+  const readImage = wrapper.get('#songbook-share-qr img').attributes('src')
+  const qrOptions = { ecc: 'M' as const, border: 4, blackColor: '#000', whiteColor: '#fff' }
+  expect(readImage).toBe(`data:image/svg+xml,${encodeURIComponent(renderSVG(url, qrOptions))}`)
+  await click('QR-Code ausblenden')
+  expect(wrapper.find('#songbook-share-qr img').exists()).toBe(false)
+  await click('QR-Code anzeigen')
+  await wrapper.get('#songbook-share-permission').setValue('edit')
+  await click('Link erstellen')
+  expect(wrapper.find('#songbook-share-qr img').exists()).toBe(false)
+  await click('QR-Code anzeigen')
+  expect(wrapper.get('#songbook-share-qr img').attributes('src'))
+    .toBe(`data:image/svg+xml,${encodeURIComponent(renderSVG(editUrl, qrOptions))}`)
 })
 it('disables edit permission without update rights and exposes server expiration caps', async () => {
   vi.mocked(listShares).mockResolvedValue({ shares: [share], canEdit: false, canCreate: true, maxDays: 7 })

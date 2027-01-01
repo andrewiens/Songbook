@@ -8,4 +8,4 @@ declare(strict_types=1);
 script('songbook', 'songbook-main');
 style('songbook', 'songbook-main');
 ?>
-<div id="songbook-app"></div>
+<div id="songbook-app" data-user="<?php p($_['user']); ?>"></div>

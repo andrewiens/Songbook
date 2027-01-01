@@ -39,10 +39,11 @@ final class SetlistService {
 	}
 
 	public function show(int $id, ?int $afterRevision = null): array {
-		$snapshot = $this->store->snapshot($id);
+		$snapshot = $this->store->snapshot($id, $afterRevision);
 		$row = $snapshot['row'];
 		$folder = $this->library((int)$row['library_id']);
-		if ($afterRevision === (int)$row['revision']) { return ['setlist' => null]; }
+		$live = $afterRevision === null ? [] : $this->input->performancePosition($row);
+		if ($afterRevision === (int)$row['revision']) { return $live + ['setlist' => null]; }
 		$metadata = [];
 		$items = [];
 		foreach ($snapshot['items'] as $item) {
@@ -59,7 +60,7 @@ final class SetlistService {
 			}
 			$items[] = $this->input->describeItem($item, $metadata[$songId]);
 		}
-		return ['setlist' => $this->describe($row) + ['canEdit' => (bool)$folder->isUpdateable(), 'canShare' => (bool)$folder->isShareable(), 'items' => $items]];
+		return $live + ['setlist' => $this->describe($row) + ['canEdit' => (bool)$folder->isUpdateable(), 'canShare' => (bool)$folder->isShareable(), 'items' => $items]];
 	}
 
 	private function songInLibrary(int $songId, int $libraryId): array {
@@ -72,6 +73,12 @@ final class SetlistService {
 		$this->library($libraryId, true);
 		$id = $this->store->create($libraryId, $this->input->name($name), $this->permissions->uid());
 		return $this->show($id);
+	}
+
+	public function position(int $id, int $itemId, ?int $version): array {
+		$snapshot = $this->store->snapshot($id);
+		$this->library((int)$snapshot['row']['library_id'], true);
+		return $this->store->setPosition($snapshot, $itemId, $version);
 	}
 
 	public function update(int $id, int $revision, mixed $name, mixed $items, bool $itemsOnly = false): array {

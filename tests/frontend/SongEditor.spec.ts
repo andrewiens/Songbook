@@ -41,6 +41,22 @@ describe('editor', () => {
     expect(unsavedChanges.value).toBe(false)
     expect(wrapper.text()).toContain('Änderungen gespeichert')
   })
+  it('highlights ChordPro syntax in the draft while preserving its exact text', async () => {
+    wrapper = mount(SongEditor, { props: { song, libraryId: 2, initialEditing: true } })
+    const draft = '  {title: Test}\n# [A] Kommentar\n{ci: [A] Hinweis}\nÜber[D/F#]all <b>Text</b>\n{sot}\nE|--[5]--\n{eot}\n'
+    const textarea = wrapper.get('textarea')
+    await textarea.setValue(draft)
+    const highlight = wrapper.get('.songbook-source-highlight')
+    expect(highlight.attributes('aria-hidden')).toBe('true')
+    expect(highlight.element.textContent).toBe(draft)
+    expect(highlight.find('b').exists()).toBe(false)
+    expect(highlight.findAll('.songbook-source-chord').map(token => token.text())).toEqual(['[D/F#]'])
+    expect(highlight.findAll('.songbook-source-directive').map(token => token.text())).toEqual(['{title: Test}', '{sot}', '{eot}'])
+    expect(highlight.findAll('.songbook-source-comment').map(token => token.text())).toEqual(['# [A] Kommentar', '{ci: [A] Hinweis}'])
+    textarea.element.scrollTop = 73
+    await textarea.trigger('scroll')
+    expect(highlight.element.scrollTop).toBe(73)
+  })
   it('keeps the draft on conflict and requires consent before replacing it', async () => {
     vi.mocked(saveSong).mockRejectedValue(new LibraryApiError(409))
     wrapper = mount(SongEditor, { props: { song, libraryId: 2 } })

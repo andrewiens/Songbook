@@ -95,22 +95,23 @@ final class SetlistShareService {
 		return ['deleted' => true];
 	}
 
-	public function context(string $token, bool $write = false): array {
+	public function context(string $token, bool $write = false, ?int $afterRevision = null): array {
 		if (!preg_match('/^[a-f0-9]{64}$/D', $token)) { throw new ApiException('Freigabe nicht verfügbar.', 404); }
 		$share = $this->shares->find(hash('sha256', $token)) ?? throw new ApiException('Freigabe nicht verfügbar.', 404);
 		$maxDays = $this->policy($share['created_by']);
 		$expires = $this->describe($share, $maxDays)['expiresAt'];
 		if ($expires && $expires <= time()) { throw new ApiException('Freigabe nicht verfügbar.', 404); }
 		if ($write && $share['permission'] !== 'edit') { throw new ApiException('Dieser Link erlaubt nur Ansehen.', 403); }
-		$snapshot = $this->setlists->snapshot((int)$share['setlist_id']);
+		$snapshot = $this->setlists->snapshot((int)$share['setlist_id'], $afterRevision);
 		$folder = $this->folder((int)$snapshot['row']['library_id'], $share['created_by'], $share['permission'] === 'edit');
-		return [$share, $snapshot, $folder];
+		return [$share, $snapshot, $folder, $expires];
 	}
 
 	public function show(string $token, ?int $afterRevision = null): array {
-		[$share, $snapshot, $folder] = $this->context($token);
+		[$share, $snapshot, $folder, $expires] = $this->context($token, afterRevision: $afterRevision);
 		$row = $snapshot['row']; $metadata = []; $items = [];
-		if ($afterRevision === (int)$row['revision']) { return ['setlist' => null]; }
+		$live = $afterRevision === null ? [] : $this->input->performancePosition($row);
+		if ($afterRevision === (int)$row['revision']) { return $live + ['setlist' => null]; }
 		foreach ($snapshot['items'] as $item) {
 			$id = (int)$item['song_id'];
 			if (!array_key_exists($id, $metadata)) {
@@ -120,8 +121,9 @@ final class SetlistShareService {
 			}
 			$items[] = $this->input->describeItem($item, $metadata[$id]);
 		}
-		return ['setlist' => ['id' => (int)$row['id'], 'libraryId' => (int)$row['library_id'], 'name' => $row['name'], 'revision' => (int)$row['revision'],
-			'createdAt' => (int)$row['created_at'], 'updatedAt' => (int)$row['updated_at'], 'canEdit' => $share['permission'] === 'edit', 'canShare' => false, 'items' => $items]];
+		return $live + ['setlist' => ['id' => (int)$row['id'], 'libraryId' => (int)$row['library_id'], 'name' => $row['name'], 'revision' => (int)$row['revision'],
+			'createdAt' => (int)$row['created_at'], 'updatedAt' => (int)$row['updated_at'], 'canEdit' => $share['permission'] === 'edit',
+			'canShare' => false, 'publicExpiresAt' => $expires, 'items' => $items]];
 	}
 
 	public function song(string $token, int $id): array {
@@ -133,6 +135,11 @@ final class SetlistShareService {
 	public function choices(string $token): array {
 		[, $snapshot, $folder] = $this->context($token, true);
 		return $this->songs->sharedListing((int)$snapshot['row']['library_id'], $folder);
+	}
+
+	public function position(string $token, int $itemId, ?int $version): array {
+		[, $snapshot] = $this->context($token, true);
+		return $this->setlists->setPosition($snapshot, $itemId, $version);
 	}
 
 	public function update(string $token, int $revision, mixed $name, mixed $items): array {

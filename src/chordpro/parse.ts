@@ -8,6 +8,47 @@ export interface Sheet { title: string; metadata: Record<string, string[]>; line
 const aliases: Record<string, string> = { t: 'title', st: 'subtitle', c: 'comment', ci: 'comment', cb: 'comment', comment_italic: 'comment', comment_box: 'comment', soc: 'start_of_chorus', eoc: 'end_of_chorus', sov: 'start_of_verse', eov: 'end_of_verse', sob: 'start_of_bridge', eob: 'end_of_bridge', sot: 'start_of_tab', eot: 'end_of_tab' }
 const metadata = new Set(['title', 'subtitle', 'artist', 'composer', 'lyricist', 'key', 'time', 'tempo', 'capo', 'copyright', 'footer', 'ccli', 'ccli_license', 'album', 'year'])
 const sectionNames: Record<string, string> = { chorus: 'Refrain', verse: 'Strophe', bridge: 'Bridge', tab: 'Instrumental' }
+const sourceComment = /^\s*#/u
+const sourceDirective = /^\s*\{\s*([\w-]+)(?:\s*:\s*|\s+)?(.*?)\}\s*$/u
+
+function directiveName(raw: string): string {
+  const name = raw.toLowerCase()
+  return aliases[name] ?? name
+}
+
+interface SourceToken { text: string; kind?: 'chord' | 'directive' | 'comment' }
+
+/** Split the editable source into colored spans without changing any characters. */
+export function highlightChordPro(draft: string, sheet: Sheet): SourceToken[] {
+  const literalLines = new Set(sheet.lines.filter(line => line.kind === 'literal').map(line => line.number))
+  const tokens: SourceToken[] = []
+  let offset = 0
+  let plainStart = 0
+
+  function addToken(start: number, end: number, kind: NonNullable<SourceToken['kind']>): void {
+    if (start > plainStart) tokens.push({ text: draft.slice(plainStart, start) })
+    tokens.push({ text: draft.slice(start, end), kind })
+    plainStart = end
+  }
+
+  for (const [index, raw] of draft.split('\n').entries()) {
+    const directive = sourceDirective.exec(raw)
+    const name = directive ? directiveName(directive[1]!) : ''
+    if (sourceComment.test(raw) || name === 'comment' || name === 'highlight') {
+      addToken(offset, offset + raw.length, 'comment')
+    } else if (directive) {
+      addToken(offset, offset + raw.length, 'directive')
+    } else if (!literalLines.has(index + 1)) {
+      for (const chord of raw.matchAll(/\[[^[\]]+\]/gu)) {
+        const start = offset + chord.index
+        addToken(start, start + chord[0].length, 'chord')
+      }
+    }
+    offset += raw.length + 1
+  }
+  if (plainStart < draft.length) tokens.push({ text: draft.slice(plainStart) })
+  return tokens
+}
 
 /** Offsets refer to the original lyric text after removing chord brackets only. */
 export function tokenize(line: string, number: number, diagnostics: Diagnostic[]): { words: Word[]; lyric: string; instrumental: boolean } {
@@ -61,10 +102,10 @@ export function parseChordPro(source: string, fallback = 'Neues Lied'): Sheet {
     const number = index + 1
     const chorus = sections.some(section => section.name === 'chorus')
     const add = (kind: Line['kind'], text: string, words: Word[] = []) => sheet.lines.push({ number, kind, text, words, chorus })
-    if (/^\s*#/u.test(raw)) continue
-    const directive = raw.match(/^\s*\{\s*([\w-]+)(?:\s*:\s*|\s+)?(.*?)\}\s*$/u)
+    if (sourceComment.test(raw)) continue
+    const directive = sourceDirective.exec(raw)
     if (directive) {
-      const name = aliases[directive[1]!.toLowerCase()] ?? directive[1]!.toLowerCase()
+      const name = directiveName(directive[1]!)
       const value = directive[2]!.trim()
       if (metadata.has(name)) {
         ;(sheet.metadata[name] ??= []).push(value)

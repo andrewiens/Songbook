@@ -2,12 +2,13 @@
 <script setup lang="ts">
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcButton from '@nextcloud/vue/components/NcButton'
-import { leaveRequested, resolveLeave } from '../state/editor'
+import { draftGuardContainer, leaveRequested, resolveLeave } from '../state/editor'
 </script>
 <template>
   <NcDialog
     v-if="leaveRequested"
     name="Ungespeicherte Änderungen"
+    :container="draftGuardContainer"
     :close-on-click-outside="false"
     @closing="resolveLeave(false)"
   >

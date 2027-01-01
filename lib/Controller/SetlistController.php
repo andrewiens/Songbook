@@ -54,6 +54,12 @@ final class SetlistController extends OCSController {
 	}
 
 	#[NoAdminRequired]
+	public function position(mixed $id = null, mixed $itemId = null, mixed $version = null): DataResponse {
+		return $this->execute(fn () => $this->setlists->position($this->input->id($id), $this->input->positionId($itemId),
+			$version === null ? null : $this->input->id($version)));
+	}
+
+	#[NoAdminRequired]
 	public function items(mixed $id = null, mixed $revision = null, mixed $items = null): DataResponse {
 		return $this->execute(fn () => $this->setlists->update($this->input->id($id), $this->input->id($revision), null, $items, true));
 	}

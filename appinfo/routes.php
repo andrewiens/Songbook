@@ -12,6 +12,7 @@ return [
 		['name' => 'publicSetlist#show', 'url' => '/s/{token}/setlist', 'verb' => 'GET'],
 		['name' => 'publicSetlist#choices', 'url' => '/s/{token}/choices', 'verb' => 'GET'],
 		['name' => 'publicSetlist#song', 'url' => '/s/{token}/songs/{songId}', 'verb' => 'GET'],
+		['name' => 'publicSetlist#position', 'url' => '/s/{token}/position', 'verb' => 'PUT'],
 		['name' => 'publicSetlist#update', 'url' => '/s/{token}/setlist', 'verb' => 'PUT'],
 	],
 	'ocs' => [
@@ -22,6 +23,7 @@ return [
 		['name' => 'setlist#create', 'url' => '/api/v1/setlists', 'verb' => 'POST'],
 		['name' => 'setlist#show', 'url' => '/api/v1/setlists/{id}', 'verb' => 'GET'],
 		['name' => 'setlist#update', 'url' => '/api/v1/setlists/{id}', 'verb' => 'PUT'],
+		['name' => 'setlist#position', 'url' => '/api/v1/setlists/{id}/position', 'verb' => 'PUT'],
 		['name' => 'setlist#items', 'url' => '/api/v1/setlists/{id}/items', 'verb' => 'PUT'],
 		['name' => 'setlist#delete', 'url' => '/api/v1/setlists/{id}', 'verb' => 'DELETE'],
 		['name' => 'status#show', 'url' => '/api/v1/status', 'verb' => 'GET'],

@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { renderSVG } from 'uqr'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { LibraryApiError } from '../services/libraryApi'
@@ -19,9 +20,17 @@ const error = ref('')
 const notice = ref('')
 const created = ref<{ id: number; url: string }>()
 const linkField = ref<HTMLInputElement>()
+const showQr = ref(false)
 const request = new AbortController()
 const localOnly = computed(() => {
   try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(created.value?.url ?? '').hostname) } catch { return false }
+})
+const qrImage = computed(() => {
+  if (!showQr.value || !created.value) return ''
+  try {
+    const svg = renderSVG(created.value.url, { ecc: 'M', border: 4, blackColor: '#000', whiteColor: '#fff' })
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`
+  } catch { return '' }
 })
 function failure(cause: unknown): string {
   if (cause instanceof LibraryApiError && cause.status === 403) return 'Teilen ist nicht erlaubt. Prüfe die Freigaberechte und die Nextcloud-Vorgaben für öffentliche Links, insbesondere eine Passwortpflicht.'
@@ -40,10 +49,11 @@ async function load(): Promise<void> {
 async function create(): Promise<void> {
   if (busy.value || !ready.value || !canCreate.value || permission.value === 'edit' && !canEdit.value) return
   busy.value = true; error.value = ''; notice.value = ''; created.value = undefined
+  showQr.value = false
   try {
     const result = await createShare(props.setlistId, permission.value, days.value)
     shares.value.unshift(result.share); created.value = { id: result.share.id, url: result.url }
-    notice.value = 'Link erstellt. Kopiere ihn jetzt; er wird später nicht erneut angezeigt.'
+    notice.value = 'Link erstellt. Kopiere ihn oder scanne den QR-Code. Der Link wird später nicht erneut angezeigt.'
   } catch (cause) { error.value = failure(cause) }
   finally { busy.value = false }
 }
@@ -144,9 +154,36 @@ onBeforeUnmount(() => request.abort())
             @focus="linkField?.select()"
           >
         </label>
-        <NcButton @click="copy">
-          Link kopieren
-        </NcButton>
+        <div class="songbook-share-actions">
+          <NcButton @click="copy">
+            Link kopieren
+          </NcButton>
+          <NcButton
+            :aria-expanded="showQr"
+            aria-controls="songbook-share-qr"
+            @click="showQr = !showQr"
+          >
+            {{ showQr ? 'QR-Code ausblenden' : 'QR-Code anzeigen' }}
+          </NcButton>
+        </div>
+        <div
+          v-show="showQr"
+          id="songbook-share-qr"
+        >
+          <img
+            v-if="qrImage"
+            class="songbook-share-qr-image"
+            :src="qrImage"
+            alt="QR-Code für den Freigabelink der Setliste"
+          >
+          <p
+            v-else-if="showQr"
+            class="songbook-error"
+            role="alert"
+          >
+            Der QR-Code konnte nicht erstellt werden. Du kannst den Link kopieren.
+          </p>
+        </div>
         <p
           v-if="localOnly"
           class="songbook-muted"

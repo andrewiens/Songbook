@@ -12,6 +12,7 @@ use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\DataResponse;
+use OCP\AppFramework\Http\ContentSecurityPolicy;
 use OCP\AppFramework\Http\Template\PublicTemplateResponse;
 use OCP\AppFramework\PublicShareController;
 use OCP\IRequest;
@@ -42,6 +43,9 @@ final class PublicSetlistController extends PublicShareController {
 	#[AnonRateLimit(limit: 120, period: 60)]
 	public function page(): PublicTemplateResponse {
 		$response = new PublicTemplateResponse(Application::APP_ID, 'public', ['token' => $this->getToken()], 200, self::HEADERS);
+		$policy = new ContentSecurityPolicy();
+		$policy->addAllowedWorkerSrcDomain("'self'");
+		$response->setContentSecurityPolicy($policy);
 		$response->setHeaderTitle('Songbook'); $response->setHeaderDetails('Geteilte Setliste'); $response->setFooterVisible(false);
 		return $response;
 	}
@@ -62,6 +66,13 @@ final class PublicSetlistController extends PublicShareController {
 	#[NoCSRFRequired]
 	#[AnonRateLimit(limit: 60, period: 60)]
 	public function choices(): DataResponse { return $this->execute(fn () => $this->shares->choices($this->getToken())); }
+	#[PublicPage]
+	#[NoAdminRequired]
+	#[AnonRateLimit(limit: 60, period: 60)]
+	public function position(mixed $itemId = null, mixed $version = null): DataResponse {
+		return $this->execute(fn () => $this->shares->position($this->getToken(), $this->input->positionId($itemId),
+			$version === null ? null : $this->input->id($version)));
+	}
 	#[PublicPage]
 	#[NoAdminRequired]
 	#[AnonRateLimit(limit: 60, period: 60)]

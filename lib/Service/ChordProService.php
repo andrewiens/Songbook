@@ -36,8 +36,12 @@ final class ChordProService {
 		$fields = ['title' => pathinfo($filename, PATHINFO_FILENAME), 'artist' => '', 'musical_key' => ''];
 		$aliases = ['title' => 'title', 't' => 'title', 'artist' => 'artist', 'key' => 'musical_key'];
 		$found = [];
+		$capo = null;
 		$content = preg_replace('/^\xEF\xBB\xBF/', '', $content);
 		foreach (preg_split('/\r\n|\r|\n/', $content) as $line) {
+			if ($capo === null && preg_match('/^\s*\{\s*capo(?:\s*:\s*|\s+)([0-9]+)\s*\}\s*$/i', $line, $match) && (int)$match[1] <= 24) {
+				$capo = (int)$match[1];
+			}
 			if (preg_match('/^\s*\{\s*(title|t|artist|key)(?:\s*:\s*|\s+)(.*?)\s*\}\s*$/i', $line, $match)) {
 				$key = $aliases[strtolower($match[1])];
 				if (!isset($found[$key]) && trim($match[2]) !== '') {
@@ -49,6 +53,6 @@ final class ChordProService {
 		foreach ($fields as $name => $value) {
 			$fields[$name] = mb_substr($value, 0, $name === 'musical_key' ? 64 : 255, 'UTF-8');
 		}
-		return $fields;
+		return $fields + ['capo' => $capo ?? 0];
 	}
 }

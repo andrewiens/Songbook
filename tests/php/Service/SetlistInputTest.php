@@ -24,6 +24,18 @@ final class SetlistInputTest extends TestCase {
 		self::assertSame([null, null], array_column($result, 'id'));
 	}
 
+	public function testPerformancePositionExpiresAndRequiresAnExplicitStop(): void {
+		$input = new SetlistInput();
+		$row = ['live_version' => '8', 'live_item_id' => '12', 'live_until' => time() + 90];
+		self::assertSame(['position' => ['version' => 8, 'itemId' => 12]], $input->performancePosition($row));
+		$row['live_until'] = time() - 1;
+		self::assertSame(['position' => ['version' => 8, 'itemId' => null]], $input->performancePosition($row));
+		self::assertSame(0, $input->positionId(0));
+		self::assertSame(12, $input->positionId('12'));
+		$this->expectException(ApiException::class);
+		$input->positionId(null);
+	}
+
 	public function testStoresAndPreservesTranspositionByOccurrence(): void {
 		$input = new SetlistInput();
 		$transposition = ['semitones' => -2, 'accidentals' => 'flat', 'notation' => 'german'];

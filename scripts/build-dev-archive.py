@@ -2,6 +2,7 @@
 """Build a deterministic, unsigned development archive; never publish or sign."""
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+import argparse
 import gzip
 import hashlib
 import io
@@ -14,23 +15,28 @@ import xml.etree.ElementTree as ET
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="Write the archive to this path")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     version = ET.parse(root / "appinfo/info.xml").getroot().findtext("version")
     if not version or any(character not in "0123456789abcdefghijklmnopqrstuvwxyz.-" for character in version):
         raise SystemExit("Invalid version for archive filename")
 
-    # Only reviewed, tracked PHP belongs in the runtime package. Never walk
+    # Only reviewed PHP belongs in the runtime package. Never walk
     # the checkout indiscriminately: it may contain local data or stale assets.
     tracked = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "lib", "templates"], cwd=root,
     ).decode("utf-8").split("\0")
     files = {name: root / name for name in tracked if name.endswith(".php")}
-    for name in ("appinfo/info.xml", "appinfo/routes.php", "img/app.svg", "LICENSE", "CHANGELOG.md"):
+    for name in (
+        "appinfo/info.xml", "appinfo/routes.php", "img/app.svg", "LICENSE", "CHANGELOG.md",
+    ):
         files[name] = root / name
     # Vite empties .build before writing. The top-level js/css directories
     # are convenience copies for the dev server and may contain older builds.
     build = root / ".build"
-    for name in ("js/songbook-main.js", "css/songbook-main.css", "THIRD_PARTY_LICENSES.txt"):
+    for name in ("js/songbook-main.js", "css/songbook-main.css", "offline/index.html", "offline/worker.js", "THIRD_PARTY_LICENSES.txt"):
         files[name] = build / name
     for path in (build / "img/build").glob("*"):
         if not re.fullmatch(r"[\w.-]+-[\w-]{8,}\.(?:svg|png|jpe?g|webp|gif|woff2?)", path.name):
@@ -41,9 +47,9 @@ def main() -> None:
         if path.resolve() != path or not path.is_file():
             raise SystemExit(f"Missing or symlinked package input: {name}")
 
-    output = root / "dist"
-    output.mkdir(exist_ok=True)
-    destination = output / f"songbook-{version}-unsigned.tar.gz"
+    destination = args.output or root / "dist" / f"songbook-{version}-unsigned.tar.gz"
+    output = destination.parent
+    output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp_dir:
         temporary = Path(temp_dir) / destination.name
         with temporary.open("wb") as raw:

@@ -34,7 +34,7 @@ Grundtöne und Basstöne von Slash-Akkorden werden gemeinsam verschoben, zum Bei
 
 Die Transposition betrifft die **Anzeige**. Originaldatei, Liedtext, Akkordanker, Notizen und Capo-Angabe bleiben erhalten. Speichern oder „Original exportieren“ im Liededitor schreibt beziehungsweise exportiert weiterhin den Originalquelltext samt echten Textänderungen; die gewählte Anzeigetonart wird nicht in die Datei übernommen. Es entstehen keine neuen Lieddateien oder Servereinstellungen.
 
-Songbook speichert die Transposition, die Vorzeichen und die Notation je Setlistenposition. Dasselbe Lied kann als wiederholte Position eine andere Tonart erhalten. Im Auftrittsmodus wird jede Änderung sofort gespeichert. In der Setlistenvorschau wird sie mit **Setliste speichern** übernommen. Geöffnete Liedblätter und Auftritte übernehmen neue gespeicherte Stände im Vordergrund in der Regel innerhalb von fünf Sekunden. Die Transposition in der Quelltextvorschau dient der Vorschau beim Bearbeiten des Lieds.
+Songbook speichert die Transposition, die Vorzeichen und die Notation je Setlistenposition. Dasselbe Lied kann als wiederholte Position eine andere Tonart erhalten. In der Setlistenvorschau und im Auftrittsmodus wird jede Änderung sofort gespeichert. Andere Geräte prüfen im Vordergrund jede Sekunde auf Änderungen und übernehmen sie automatisch. Die Liedfolge zeigt die klingende Tonart einschließlich der Capo-Vorgabe aus der Datei. Den eigenen Capo kann jede Person unabhängig einstellen. Die Transposition in der Quelltextvorschau dient der Vorschau beim Bearbeiten des Lieds.
 
 ## Unterstützte Grenzen
 

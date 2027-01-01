@@ -1,16 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { h } from 'vue'
+import DraftGuard from '../../src/components/DraftGuard.vue'
 import PerformanceView from '../../src/components/PerformanceView.vue'
-import { LibraryApiError, listSongs, openSong } from '../../src/services/libraryApi'
-import { openSetlist, saveSetlist, type Setlist } from '../../src/services/setlistApi'
-import { listSharedSongs, openSharedSetlist, openSharedSong, refreshSharedSetlist, saveSharedSetlist } from '../../src/services/shareApi'
+import { LibraryApiError, listSongs, openSong, saveSong } from '../../src/services/libraryApi'
+import { openSetlist, refreshSetlist, saveSetlist, sendPosition, type Setlist } from '../../src/services/setlistApi'
+import { listSharedSongs, openSharedSetlist, openSharedSong, refreshSharedSetlist, saveSharedSetlist, sendSharedPosition } from '../../src/services/shareApi'
 import { dragSetlist } from './dragSetlist'
+import { performanceKey, prepareOfflinePage, readOfflinePerformance, saveOfflinePerformance, type OfflinePerformance } from '../../src/services/performanceCache'
 
-vi.mock('../../src/services/libraryApi', async original => ({ ...await original<object>(), listSongs: vi.fn(), openSong: vi.fn() }))
-vi.mock('../../src/services/setlistApi', () => ({ openSetlist: vi.fn(), refreshSetlist: vi.fn(), saveSetlist: vi.fn() }))
-vi.mock('../../src/services/shareApi', () => ({ listSharedSongs: vi.fn(), openSharedSetlist: vi.fn(), openSharedSong: vi.fn(), refreshSharedSetlist: vi.fn(), saveSharedSetlist: vi.fn() }))
+vi.mock('../../src/services/libraryApi', async original => ({ ...await original<object>(), listSongs: vi.fn(), openSong: vi.fn(), saveSong: vi.fn() }))
+vi.mock('../../src/services/setlistApi', () => ({ openSetlist: vi.fn(), refreshSetlist: vi.fn(), saveSetlist: vi.fn(), sendPosition: vi.fn() }))
+vi.mock('../../src/services/shareApi', () => ({ listSharedSongs: vi.fn(), openSharedSetlist: vi.fn(), openSharedSong: vi.fn(), refreshSharedSetlist: vi.fn(), saveSharedSetlist: vi.fn(), sendSharedPosition: vi.fn() }))
+vi.mock('../../src/services/performanceCache', () => ({
+  deleteOfflinePerformance: vi.fn(), performanceKey: vi.fn(), prepareOfflinePage: vi.fn(), readOfflinePerformance: vi.fn(), saveOfflinePerformance: vi.fn(),
+}))
 vi.mock('@nextcloud/vue/components/NcButton', () => ({ default: { template: '<button><slot /></button>' } }))
+vi.mock('@nextcloud/vue/components/NcDialog', () => ({ default: {
+  props: ['container', 'name', 'closeOnClickOutside'],
+  emits: ['closing'],
+  template: '<Teleport :to="container || \'body\'"><div role="alertdialog"><slot/><slot name="actions"/></div></Teleport>',
+} }))
 const song = { id: 7, fileId: 70, title: 'Abendklang', filename: 'test.cho', artist: 'Testband', key: 'G', version: 'v1', content: '[G]Test', revision: 'a'.repeat(64), canEdit: false }
 const setlist: Setlist = { id: 1, libraryId: 2, name: 'Freitag', revision: 3, createdAt: 1, updatedAt: 2, canEdit: false, items: [
   { id: 10, songId: 7, notes: 'Intro', position: 0, song }, { id: 11, songId: 7, notes: 'Zugabe', position: 1, song },
@@ -39,6 +50,15 @@ async function click(label: string): Promise<void> {
   // Vue Test Utils timestamps the click after newly mounted menu listeners.
   await new DOMWrapper(element).trigger('click'); await flushPromises()
 }
+function touch(target: Element, type: 'touchstart' | 'touchend', clientX: number, clientY = 100, fingers = 1): void {
+  const points = Array.from({ length: fingers }, (_, identifier) => ({ identifier, clientX, clientY } as Touch))
+  target.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: type === 'touchstart' ? points : [], changedTouches: points }))
+}
+async function swipe(target: Element, dx: number, dy = 0): Promise<void> {
+  touch(target, 'touchstart', 160)
+  touch(target, 'touchend', 160 + dx, 100 + dy)
+  await flushPromises()
+}
 async function open(startItemId?: number): Promise<void> {
   wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, startItemId } })
   await flushPromises()
@@ -56,10 +76,103 @@ function enableEditing(): void {
     return saved
   })
 }
-beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); fullElement = null; fullscreenAvailable = true; compactLayout = false; vi.mocked(openSetlist).mockResolvedValue(setlist); vi.mocked(openSong).mockResolvedValue(song) })
+beforeEach(() => {
+  vi.clearAllMocks(); localStorage.clear(); fullElement = null; fullscreenAvailable = true; compactLayout = false
+  vi.mocked(refreshSetlist).mockResolvedValue({ setlist: null })
+  vi.mocked(refreshSharedSetlist).mockResolvedValue({ setlist: null })
+  vi.mocked(sendPosition).mockImplementation(async (_id, _item, version) => (version ?? 0) + 1)
+  vi.mocked(sendSharedPosition).mockImplementation(async (_token, _item, version) => (version ?? 0) + 1)
+  vi.mocked(openSetlist).mockResolvedValue(setlist); vi.mocked(openSong).mockResolvedValue(song)
+  vi.mocked(performanceKey).mockResolvedValue(undefined); vi.mocked(readOfflinePerformance).mockResolvedValue(undefined)
+  vi.mocked(prepareOfflinePage).mockResolvedValue('/custom_apps/songbook/offline/index.html')
+  vi.mocked(saveOfflinePerformance).mockImplementation(async entry => entry)
+})
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('performance reading view', () => {
+  it('downloads the remaining songs and uses the offline copy when the browser loses its connection', async () => {
+    const secondSong = { ...song, id: 8, content: '[D]Zweites Lied' }
+    const offlineSetlist = { ...setlist, canEdit: true, items: [
+      setlist.items[0]!, { ...setlist.items[1]!, songId: secondSong.id, song: secondSong },
+    ] }
+    const key = 'b'.repeat(64)
+    vi.mocked(performanceKey).mockResolvedValue(key)
+    vi.mocked(openSetlist).mockResolvedValue(offlineSetlist)
+    vi.mocked(openSong).mockImplementation(async id => id === song.id ? song : secondSong)
+    await open()
+    expect(saveOfflinePerformance).toHaveBeenCalledWith(expect.objectContaining({
+      key, setlist: offlineSetlist, songs: { 7: song, 8: secondSong },
+    }))
+    expect(document.querySelector('.songbook-performance-offline a')?.getAttribute('href')).toBe(`/custom_apps/songbook/offline/index.html#${key}`)
+    const loadedOnline = vi.mocked(openSong).mock.calls.length
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    window.dispatchEvent(new Event('offline'))
+    await click('Nächstes Lied')
+    expect(document.querySelector('.songbook-performance-sheet')?.textContent).toMatch(/Zweites\s+Lied/)
+    expect(document.querySelector('.songbook-performance-offline')?.textContent).toContain('Gespeicherter Stand')
+    expect(document.querySelector('.songbook-transpose')).toBeNull()
+    expect(openSong).toHaveBeenCalledTimes(loadedOnline)
+  })
+
+  it('opens a saved offline performance without using the server', async () => {
+    const entry: OfflinePerformance = {
+      key: 'b'.repeat(64), setlist, songs: { [song.id]: song }, savedAt: 1, expiresAt: 0,
+    }
+    wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: setlist.id, offlinePerformance: entry } })
+    await flushPromises()
+    await click('Nächstes Lied')
+    expect(document.querySelector('.songbook-performance-note')?.textContent).toContain('Zugabe')
+    expect(document.querySelector('.songbook-sheet-chord')?.textContent).toContain('G')
+    expect(openSetlist).not.toHaveBeenCalled()
+    expect(openSong).not.toHaveBeenCalled()
+    expect(document.querySelector('#songbook-performance-sync')).toBeNull()
+  })
+
+  it('edits the writable song in fullscreen and returns to the same setlist position', async () => {
+    vi.mocked(openSong).mockResolvedValue({ ...song, canEdit: true })
+    const updated = { ...song, canEdit: true, title: 'Neuer Titel', content: '{title: Neuer Titel}\n[C]Neuer Text', revision: 'b'.repeat(64) }
+    vi.mocked(saveSong).mockResolvedValue(updated)
+    await open(11)
+    await click('Vollbild')
+    const display = document.querySelector<HTMLElement>('#songbook-performance-display')!
+    expect(getComputedStyle(display).display).toBe('none')
+    expect(display.querySelector('.songbook-performance-edit')?.textContent?.trim()).toBe('Lied bearbeiten')
+    await click('Anzeige')
+    expect(getComputedStyle(display).display).not.toBe('none')
+    await click('Lied bearbeiten')
+    const textarea = document.querySelector('textarea')!
+    expect(fullElement?.contains(textarea)).toBe(true)
+    expect(document.activeElement).toBe(textarea)
+    await new DOMWrapper(textarea).setValue(updated.content)
+    await new DOMWrapper(textarea).trigger('keydown', { key: 'ArrowLeft' })
+    await click('Speichern')
+    expect(saveSong).toHaveBeenCalledWith(song.id, updated.content, song.revision)
+    expect(saveSetlist).not.toHaveBeenCalled()
+    await click('Zurück zum Auftritt')
+    expect(fullElement?.querySelector('h1')?.textContent?.trim()).toBe('Neuer Titel')
+    expect(fullElement?.querySelector('.songbook-performance-position')?.textContent?.trim()).toBe('Position 2 / 2')
+    expect(fullElement?.querySelector('.songbook-performance-sheet')?.textContent).toMatch(/Neuer\s+Text/u)
+    expect(document.activeElement).toBe(fullElement?.querySelector('.songbook-performance-display-toggle'))
+  })
+  it('keeps unsaved changes until the fullscreen draft guard confirms discarding them', async () => {
+    vi.mocked(openSong).mockResolvedValue({ ...song, canEdit: true })
+    wrapper = mount({ render: () => [h(DraftGuard), h(PerformanceView, { setlistId: 1 })] }, {
+      attachTo: document.body,
+    })
+    await flushPromises()
+    await click('Vollbild'); await click('Anzeige'); await click('Lied bearbeiten')
+    const textarea = document.querySelector('textarea')!
+    await new DOMWrapper(textarea).setValue('[D]Entwurf')
+    await click('Zurück zum Auftritt')
+    expect(fullElement?.querySelector('[role="alertdialog"]')).not.toBeNull()
+    await click('Weiter bearbeiten')
+    expect(textarea.value).toBe('[D]Entwurf')
+    await new DOMWrapper(textarea).trigger('keydown', { key: 'Escape' })
+    await click('Änderungen verwerfen')
+    expect(fullElement?.querySelector('textarea')).toBeNull()
+    expect(fullElement?.querySelector('.songbook-performance-sheet')?.textContent).toContain('Test')
+    expect(saveSong).not.toHaveBeenCalled()
+  })
   it('switches chord display in reading mode and remembers it across songs and reopening', async () => {
     localStorage.setItem('songbook.performance.chordDisplay', 'invalid')
     vi.mocked(openSong).mockResolvedValue({ ...song, content: '{key: G}\nÜber[G]all [D/F#]Musik [Em7]hier' })
@@ -203,19 +316,141 @@ describe('performance reading view', () => {
     expect(chords()).toEqual(['C', 'G/B'])
     await capo().setValue('')
     expect(chords()).toEqual(['D', 'A/C#'])
+    expect(saveSong).not.toHaveBeenCalled()
     expect(saveSetlist).toHaveBeenCalledTimes(2)
   })
+  const mode = () => new DOMWrapper(document.querySelector<HTMLSelectElement>('#songbook-performance-sync')!)
+  const position = () => document.querySelector('.songbook-performance-position')?.textContent?.trim()
+  async function setMode(value: string): Promise<void> {
+    await mode().setValue(value)
+    await flushPromises()
+  }
+
+  it('keeps navigation independent by default and sends only explicit leader changes and release', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    enableEditing()
+    await open(); await click('Anzeige')
+    expect(mode().element.value).toBe('off')
+    vi.mocked(refreshSetlist).mockResolvedValueOnce({ setlist: null, position: { itemId: 11, version: 1 } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(position()).toBe('Position 1 / 2')
+    await click('Nächstes Lied')
+    expect(sendPosition).not.toHaveBeenCalled()
+    await setMode('lead')
+    expect(sendPosition).toHaveBeenLastCalledWith(1, 11, undefined)
+    await click('Vorheriges Lied')
+    expect(sendPosition).toHaveBeenLastCalledWith(1, 10, 1)
+    await click('Lied neu laden')
+    expect(sendPosition).toHaveBeenCalledTimes(2)
+    document.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flushPromises()
+    expect(sendPosition).toHaveBeenLastCalledWith(1, 11, 2)
+    await click('Liedliste umschalten'); await click('Position 1: Abendklang')
+    expect(sendPosition).toHaveBeenLastCalledWith(1, 10, 3)
+    await click('Anzeige'); await setMode('off')
+    expect(sendPosition).toHaveBeenLastCalledWith(1, 0, 4)
+    await click('Nächstes Lied')
+    expect(sendPosition).toHaveBeenCalledTimes(5)
+    expect(saveSetlist).not.toHaveBeenCalled()
+    expect(saveSharedSetlist).not.toHaveBeenCalled()
+  })
+
+  it('follows a public read link by occurrence even when the song repeats, without echo or scroll resets', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const token = 'b'.repeat(64)
+    vi.mocked(openSharedSetlist).mockResolvedValue(setlist)
+    vi.mocked(openSharedSong).mockResolvedValue(song)
+    wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, publicToken: token } })
+    await flushPromises(); await click('Anzeige')
+    expect(mode().find('option[value="lead"]').exists()).toBe(false)
+    await setMode('follow')
+    vi.mocked(refreshSharedSetlist).mockResolvedValue({ setlist: null, position: { itemId: 11, version: 1 } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(position()).toBe('Position 2 / 2')
+    expect(document.querySelector('.songbook-performance-note')?.textContent).toBe('Zugabe')
+    const sheet = document.querySelector<HTMLElement>('.songbook-performance-sheet')!
+    sheet.scrollTop = 73
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sheet.scrollTop).toBe(73)
+    expect(openSharedSong).toHaveBeenCalledTimes(2)
+    await click('Vorheriges Lied')
+    vi.mocked(refreshSharedSetlist).mockResolvedValue({ setlist: null, position: { itemId: 11, version: 2 } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(position()).toBe('Position 1 / 2')
+    await click('Zurück zur Leitung · Position 2')
+    expect(position()).toBe('Position 2 / 2')
+    await setMode('off')
+    vi.mocked(refreshSharedSetlist).mockResolvedValue({ setlist: null, position: { itemId: 10, version: 3 } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(position()).toBe('Position 2 / 2')
+    expect(sendPosition).not.toHaveBeenCalled()
+    expect(sendSharedPosition).not.toHaveBeenCalled()
+    expect(openSong).not.toHaveBeenCalled()
+  })
+
+  it('follows a newly added song in the same response and safely handles end of leadership', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const extra = { ...song, id: 8, title: 'Neues Lied' }
+    vi.mocked(openSong).mockImplementation(async id => id === 8 ? extra : song)
+    await open(); await click('Anzeige'); await setMode('follow')
+    vi.mocked(refreshSetlist).mockResolvedValueOnce({
+      setlist: { ...setlist, revision: 4, items: [...setlist.items, { id: 12, songId: 8, notes: '', position: 2, song: extra }] },
+      position: { itemId: 12, version: 2 },
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(position()).toBe('Position 3 / 3')
+    expect(document.querySelector('h1')?.textContent).toBe('Neues Lied')
+    vi.mocked(refreshSetlist).mockResolvedValueOnce({ setlist: null, position: { itemId: null, version: 3 } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(position()).toBe('Position 3 / 3')
+    expect(document.body.textContent).toContain('Warte auf die Leitung')
+    expect(sendPosition).not.toHaveBeenCalled()
+  })
+
+  it('serializes rapid guest leader changes and releases the last version on exit', async () => {
+    const token = 'c'.repeat(64)
+    const items = [...setlist.items, { ...setlist.items[0]!, id: 12, position: 2 }]
+    vi.mocked(openSharedSetlist).mockResolvedValue({ ...setlist, items, canEdit: true })
+    vi.mocked(openSharedSong).mockResolvedValue(song)
+    let finish!: (version: number) => void
+    vi.mocked(sendSharedPosition).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, publicToken: token } })
+    await flushPromises(); await click('Anzeige'); await setMode('lead')
+    await click('Nächstes Lied'); await click('Nächstes Lied')
+    expect(sendSharedPosition).toHaveBeenCalledTimes(1)
+    finish(7); await flushPromises()
+    expect(sendSharedPosition).toHaveBeenLastCalledWith(token, 12, 7)
+    wrapper.unmount()
+    expect(sendSharedPosition).toHaveBeenLastCalledWith(token, 0, 8)
+    expect(sendPosition).not.toHaveBeenCalled()
+  })
+
+  it('renews a live position and stops sending when another device takes over', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    enableEditing()
+    await open(); await click('Anzeige'); await setMode('lead')
+    vi.mocked(refreshSetlist).mockResolvedValue({ setlist: null, position: { itemId: 10, version: 1 } })
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(sendPosition).toHaveBeenLastCalledWith(1, 10, 1)
+    vi.mocked(refreshSetlist).mockResolvedValueOnce({ setlist: null, position: { itemId: 11, version: 3 } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mode().element.value).toBe('off')
+    expect(document.body.textContent).toContain('Ein anderes Gerät hat die Leitung übernommen')
+    await click('Nächstes Lied')
+    expect(sendPosition).toHaveBeenCalledTimes(2)
+  })
+
   it('updates a viewer with a saved transposition while keeping the local capo', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const token = 'a'.repeat(64)
     vi.mocked(openSharedSetlist).mockResolvedValue(setlist)
     vi.mocked(openSharedSong).mockResolvedValue({ ...song, content: '{key: G}\n[G]Text' })
-    vi.mocked(refreshSharedSetlist).mockResolvedValueOnce({
+    vi.mocked(refreshSharedSetlist).mockResolvedValueOnce({ setlist: {
       ...setlist, revision: 4, items: [
         { ...setlist.items[0]!, transposition: { semitones: 2, accidentals: 'auto', notation: 'international' } },
         setlist.items[1]!,
       ],
-    })
+    } })
     wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, publicToken: token } })
     await flushPromises(); await click('Anzeige')
     const capo = new DOMWrapper(document.querySelector<HTMLSelectElement>('.songbook-performance-capo select')!)
@@ -223,12 +458,91 @@ describe('performance reading view', () => {
     expect(document.querySelector('.songbook-transpose')).toBeNull()
     await capo.setValue('2')
     expect(details()).toBe('Tonart: G · Grifftonart: F · Capo: 2. Bund')
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(1000)
     expect(refreshSharedSetlist).toHaveBeenCalledWith(token, 3, expect.any(AbortSignal))
     expect(details()).toBe('Tonart: A · Grifftonart: G · Capo: 2. Bund')
     expect(capo.element.value).toBe('2')
     expect(openSharedSong).toHaveBeenCalledTimes(1)
     expect(saveSharedSetlist).not.toHaveBeenCalled()
+  })
+  it('receives new songs and keys in the open menu without moving or reloading the sheet', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const extra = { ...song, id: 8, title: 'Neues Lied' }
+    vi.mocked(refreshSetlist).mockResolvedValueOnce({ setlist: { ...setlist, revision: 4, items: [
+      setlist.items[0]!, { ...setlist.items[1]!, transposition: { semitones: 2, accidentals: 'auto', notation: 'international' } },
+      { id: 12, position: 2, songId: 8, song: extra, notes: '' },
+    ] } })
+    await open(11); await click('Liedliste umschalten')
+    const sheet = document.querySelector<HTMLElement>('.songbook-performance-sheet')!
+    sheet.scrollTop = 90
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(document.querySelector('.songbook-performance-toast')?.textContent).toContain('„Neues Lied“ wurde zur Setliste hinzugefügt.')
+    expect(document.querySelector('[aria-current="true"] small')?.textContent).toBe('A · Zugabe')
+    expect(document.querySelector('.songbook-performance-up-next')?.textContent).toContain('Neues Lied')
+    expect(document.querySelector('.songbook-performance-position')?.textContent).toContain('Position 2 / 3')
+    expect(document.querySelector('.songbook-sheet-chord')?.textContent?.trim()).toBe('A')
+    expect(sheet.scrollTop).toBe(90)
+    expect(openSong).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('updated')?.at(-1)?.[0]).toMatchObject({ revision: 4 })
+  })
+  it('briefly announces new occurrences to guests with the menu closed, ignoring reorders and removals', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    vi.mocked(openSharedSetlist).mockResolvedValue(setlist)
+    vi.mocked(openSharedSong).mockResolvedValue(song)
+    wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, publicToken: 'b'.repeat(64) } })
+    await flushPromises()
+    const toast = () => document.querySelector('.songbook-performance-toast')?.textContent?.trim()
+    expect(toast()).toBe('')
+    const reordered = { ...setlist, revision: 4, items: [{ ...setlist.items[1], position: 0 }, { ...setlist.items[0], position: 1 }] }
+    const added = { ...reordered, revision: 5, items: [...reordered.items, { ...setlist.items[0], id: 12, position: 2 }] }
+    vi.mocked(refreshSharedSetlist)
+      .mockResolvedValueOnce({ setlist: reordered })
+      .mockResolvedValueOnce({ setlist: added })
+      .mockResolvedValueOnce({ setlist: { ...reordered, revision: 6 } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(toast()).toBe('')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(toast()).toBe('„Abendklang“ wurde zur Setliste hinzugefügt.')
+    expect(document.querySelector('nav')).toBeNull()
+    expect(position()).toBe('Position 2 / 3')
+    await vi.advanceTimersByTimeAsync(3999)
+    expect(toast()).toContain('Abendklang')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(toast()).toBe('')
+    expect(openSharedSong).toHaveBeenCalledTimes(1)
+  })
+  it('retries a transposition on the new revision when another person has added a song', async () => {
+    const initial = { ...setlist, canEdit: true }
+    const latest = { ...initial, revision: 4, items: [...initial.items, { ...initial.items[0]!, id: 12, position: 2 }] }
+    const transposition = { semitones: 1, accidentals: 'auto', notation: 'international' } as const
+    vi.mocked(openSetlist).mockResolvedValueOnce(initial).mockResolvedValueOnce(latest)
+    vi.mocked(saveSetlist).mockRejectedValueOnce(new LibraryApiError(409)).mockResolvedValueOnce({
+      ...latest, revision: 5, items: latest.items.map(item => item.id === 11 ? { ...item, transposition } : item),
+    })
+    await open(11); await click('Anzeige'); await click('Einen Halbton höher')
+    expect(saveSetlist).toHaveBeenCalledTimes(2)
+    expect(saveSetlist).toHaveBeenLastCalledWith(1, 4, 'Freitag', [
+      { id: 10, songId: 7, notes: 'Intro' }, { id: 11, songId: 7, notes: 'Zugabe', transposition }, { id: 12, songId: 7, notes: 'Intro' },
+    ])
+    expect(document.body.textContent).toContain('Position 2 / 3')
+    expect(document.querySelector('.songbook-sheet-chord')?.textContent?.trim()).toBe('G#')
+    expect(document.querySelector('.songbook-performance-toast')?.textContent).toContain('„Abendklang“ wurde zur Setliste hinzugefügt.')
+  })
+  it('does not overwrite a simultaneous key change and continues receiving updates after the conflict', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const initial = { ...setlist, canEdit: true }
+    const latest: Setlist = { ...initial, revision: 4, items: [
+      { ...initial.items[0]!, transposition: { semitones: 2, accidentals: 'auto', notation: 'international' } }, initial.items[1]!,
+    ] }
+    vi.mocked(openSetlist).mockResolvedValueOnce(initial).mockResolvedValueOnce(latest)
+    vi.mocked(saveSetlist).mockRejectedValueOnce(new LibraryApiError(409))
+    vi.mocked(refreshSetlist).mockResolvedValueOnce({ setlist: latest })
+    await open(); await click('Anzeige'); await click('Einen Halbton höher')
+    expect(saveSetlist).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('inzwischen geändert')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(document.querySelector('.songbook-sheet-chord')?.textContent?.trim()).toBe('A')
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Einen Halbton höher"]')?.disabled).toBe(false)
   })
   it('reloads after conflicts while retaining the active occurrence, and falls back when removed', async () => {
     vi.mocked(openSetlist).mockResolvedValue({ ...setlist, canEdit: true })
@@ -279,10 +593,11 @@ describe('performance reading view', () => {
     const token = 'a'.repeat(64)
     const newSong = { ...song, id: 8, title: 'Neuer Morgen' }
     vi.mocked(openSharedSetlist).mockResolvedValue({ ...setlist, canEdit: true })
-    vi.mocked(openSharedSong).mockResolvedValue(song)
+    vi.mocked(openSharedSong).mockResolvedValue({ ...song, canEdit: true })
     vi.mocked(listSharedSongs).mockResolvedValue({ songs: [song, newSong], warnings: [] })
     vi.mocked(saveSharedSetlist).mockResolvedValue({ ...setlist, canEdit: true, revision: 4, items: [...setlist.items, { id: 12, songId: 8, position: 2, notes: '', song: newSong }] })
     wrapper = mount(PerformanceView, { attachTo: document.body, props: { setlistId: 1, publicToken: token } }); await flushPromises()
+    expect(document.querySelector('.songbook-performance-edit')).toBeNull()
     await click('Liedliste umschalten'); await click('Lied hinzufügen')
     expect(document.activeElement).toBe(document.querySelector('.songbook-song-picker'))
     expect(document.activeElement).not.toBe(document.querySelector('input[type="search"]'))
@@ -297,7 +612,7 @@ describe('performance reading view', () => {
     expect(document.body.textContent).toContain('Position 1 / 3')
     expect(document.body.textContent).toContain('hinzugefügt und gespeichert')
     expect(choice(newSong.title).querySelector('[aria-label="Bereits in der Setliste"]')).not.toBeNull()
-    expect(document.querySelector('.songbook-performance-toast')?.textContent).toContain('„Neuer Morgen“ hinzugefügt')
+    expect(document.querySelector('.songbook-performance-toast')?.textContent?.trim()).toBe('„Neuer Morgen“ hinzugefügt und gespeichert.')
     expect(document.querySelector('.songbook-performance-menu-feedback')).toBeNull()
     await vi.advanceTimersByTimeAsync(4000)
     expect(document.querySelector('.songbook-performance-toast')?.textContent?.trim()).toBe('')
@@ -397,6 +712,7 @@ describe('performance reading view', () => {
     expect(document.querySelector('dialog')!.open).toBe(true)
     expect(document.body.textContent).toContain('Position 2 / 2')
     expect(document.querySelector('.songbook-performance-note')!.textContent).toBe('Zugabe')
+    expect(document.querySelector('.songbook-performance-edit')).toBeNull()
     expect(document.querySelector('textarea')).toBeNull()
     expect(document.body.textContent).not.toContain('Speichern')
     await click('Auftritt beenden'); expect(wrapper.emitted('close')).toHaveLength(1)
@@ -410,6 +726,63 @@ describe('performance reading view', () => {
     expect(document.querySelector('.songbook-performance-note')!.textContent).toBe('Zugabe')
     await click('Vorheriges Lied')
     expect(document.querySelector('.songbook-performance-note')!.textContent).toBe('Intro')
+  })
+  it('swipes left and right on the sheet without wrapping at either end of the setlist', async () => {
+    await open()
+    const sheet = document.querySelector<HTMLElement>('.songbook-performance-sheet')!
+    await swipe(sheet, 100)
+    expect(position()).toBe('Position 1 / 2')
+    sheet.scrollTop = 90
+    await swipe(sheet.querySelector('.songbook-sheet-lyric')!, -100, 15)
+    expect(position()).toBe('Position 2 / 2')
+    expect(sheet.scrollTop).toBe(0)
+    expect(sheet.textContent).toContain('Zugabe')
+    await swipe(sheet, -100)
+    expect(position()).toBe('Position 2 / 2')
+    await swipe(sheet, 100)
+    expect(position()).toBe('Position 1 / 2')
+    expect(openSong).toHaveBeenCalledTimes(3)
+  })
+  it('leaves scrolling, short movements, cancelled touches and multi-touch gestures alone', async () => {
+    await open()
+    const sheet = document.querySelector('.songbook-performance-sheet')!
+    await swipe(sheet, -25)
+    await swipe(sheet, -80, 120)
+    await swipe(sheet, -100, 80)
+    touch(sheet, 'touchstart', 160)
+    sheet.dispatchEvent(new Event('scroll'))
+    touch(sheet, 'touchend', 40)
+    touch(sheet, 'touchstart', 160)
+    sheet.dispatchEvent(new Event('touchcancel'))
+    touch(sheet, 'touchend', 40)
+    touch(sheet, 'touchstart', 160)
+    touch(sheet, 'touchstart', 160, 100, 2)
+    touch(sheet, 'touchend', 40)
+    const line = sheet.querySelector('.songbook-sheet-line')!
+    Object.defineProperties(line, { scrollWidth: { value: 500 }, clientWidth: { value: 300 } })
+    await swipe(line.querySelector('.songbook-sheet-lyric')!, -100)
+    expect(position()).toBe('Position 1 / 2')
+    expect(openSong).toHaveBeenCalledTimes(1)
+  })
+  it('ignores a swipe if the current position changed while the finger was down', async () => {
+    await open()
+    const sheet = document.querySelector('.songbook-performance-sheet')!
+    touch(sheet, 'touchstart', 80)
+    await click('Nächstes Lied')
+    touch(sheet, 'touchend', 200)
+    await flushPromises()
+    expect(position()).toBe('Position 2 / 2')
+  })
+  it('shares a leader swipe on the sheet but ignores swipes in the song list', async () => {
+    enableEditing()
+    await open(); await click('Anzeige'); await setMode('lead')
+    await click('Liedliste umschalten')
+    await swipe(document.querySelector('.songbook-performance-menu-song')!, -120)
+    expect(position()).toBe('Position 1 / 2')
+    await click('Liedliste schließen')
+    await swipe(document.querySelector('.songbook-performance-sheet')!, -120)
+    expect(sendPosition).toHaveBeenCalledTimes(2)
+    expect(sendPosition).toHaveBeenLastCalledWith(1, 11, 1)
   })
   it('shows the current and upcoming song titles in the header as the position changes', async () => {
     const secondSong = { ...song, id: 8, title: 'Neuer Morgen' }

@@ -3,13 +3,13 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import SongSheet from './SongSheet.vue'
-import { parseChordPro } from '../chordpro/parse'
+import { highlightChordPro, parseChordPro } from '../chordpro/parse'
 import { downloadSource, editorText, sourceText } from '../chordpro/source'
 import { createSong, exportSong, openSong, saveSong, LibraryApiError, type SongContent } from '../services/libraryApi'
 import { MAX_SONG_BYTES } from '../services/chordProImport'
 import { mayLeaveEditor, savingSong, unsavedChanges } from '../state/editor'
 
-const props = defineProps<{ song?: SongContent; libraryId: number; initialEditing?: boolean; previewOnly?: boolean }>()
+const props = defineProps<{ song?: SongContent; libraryId: number; initialEditing?: boolean; previewOnly?: boolean; inPerformance?: boolean }>()
 const emit = defineEmits<{ close: []; saved: [song: SongContent]; edit: [] }>()
 const saved = ref(props.song)
 const original = ref(props.song?.content ?? '{title: Neues Lied}\n{artist: }\n{key: }\n\n{comment: Strophe 1}\n')
@@ -22,7 +22,18 @@ const conflict = ref(false)
 const pending = ref(false)
 const dirty = computed(() => draft.value !== editorText(original.value) || !saved.value)
 const content = computed(() => sourceText(original.value, draft.value))
-const diagnostics = computed(() => parseChordPro(content.value).diagnostics)
+const sheet = computed(() => parseChordPro(content.value))
+const diagnostics = computed(() => sheet.value.diagnostics)
+const highlighted = computed(() => highlightChordPro(draft.value, sheet.value))
+const sourceInput = ref<HTMLTextAreaElement>()
+const sourceHighlight = ref<HTMLPreElement>()
+const composingSource = ref(false)
+function syncHighlightScroll(): void {
+  if (!sourceInput.value || !sourceHighlight.value) return
+  sourceHighlight.value.scrollTop = sourceInput.value.scrollTop
+  sourceHighlight.value.scrollLeft = sourceInput.value.scrollLeft
+}
+watch(draft, syncHighlightScroll, { flush: 'post' })
 watch(dirty, value => { unsavedChanges.value = value }, { immediate: true })
 onBeforeUnmount(() => { unsavedChanges.value = false })
 function startEditing(): void {
@@ -35,6 +46,7 @@ function accept(song: SongContent): void {
   conflict.value = false; emit('saved', song)
 }
 async function close(): Promise<void> { if (!pending.value && await mayLeaveEditor()) emit('close') }
+defineExpose({ close, focusSource: () => sourceInput.value?.focus() })
 async function cancel(): Promise<void> {
   if (!pending.value && await mayLeaveEditor()) {
     if (!saved.value) { emit('close'); return }
@@ -82,7 +94,7 @@ async function downloadOriginal(): Promise<void> {
 <template>
   <section
     class="songbook-editor"
-    aria-label="Lied anzeigen"
+    :aria-label="editing ? 'Lied bearbeiten' : 'Lied anzeigen'"
   >
     <div class="songbook-toolbar">
       <NcButton
@@ -90,7 +102,7 @@ async function downloadOriginal(): Promise<void> {
         :disabled="pending"
         @click="close"
       >
-        Zur Bibliothek
+        {{ inPerformance ? 'Zurück zum Auftritt' : 'Zur Bibliothek' }}
       </NcButton>
       <NcButton
         v-if="!editing && saved?.canEdit"
@@ -108,7 +120,7 @@ async function downloadOriginal(): Promise<void> {
         {{ pending ? 'Bitte warten …' : 'Speichern' }}
       </NcButton>
       <NcButton
-        v-if="editing"
+        v-if="editing && !inPerformance"
         :disabled="pending"
         @click="cancel"
       >
@@ -176,15 +188,36 @@ async function downloadOriginal(): Promise<void> {
         >
           Setze [G] direkt vor die Silbe oder das Wort, über dem der Akkord stehen soll.
         </p>
-        <textarea
-          id="songbook-draft"
-          v-model="draft"
-          :disabled="pending"
-          spellcheck="false"
-          autocapitalize="off"
-          autocomplete="off"
-          aria-describedby="songbook-editor-help"
-        />
+        <div
+          class="songbook-source-input"
+          :class="{ 'is-composing': composingSource }"
+        >
+          <pre
+            ref="sourceHighlight"
+            class="songbook-source-highlight"
+            aria-hidden="true"
+          ><template
+            v-for="(token, index) in highlighted"
+            :key="index"
+          ><span
+            v-if="token.kind"
+            :class="'songbook-source-' + token.kind"
+          >{{ token.text }}</span><template v-else>{{ token.text }}</template></template></pre>
+          <textarea
+            id="songbook-draft"
+            ref="sourceInput"
+            v-model="draft"
+            :disabled="pending"
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            aria-describedby="songbook-editor-help"
+            @compositionstart="composingSource = true"
+            @compositionend="composingSource = false"
+            @blur="composingSource = false"
+            @scroll="syncHighlightScroll"
+          />
+        </div>
         <ul
           v-if="diagnostics.length"
           class="songbook-warnings"

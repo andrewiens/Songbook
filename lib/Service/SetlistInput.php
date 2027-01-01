@@ -23,6 +23,17 @@ final class SetlistInput {
 		return (int)$value;
 	}
 
+	public function positionId(mixed $value): int {
+		return $value === 0 || $value === '0' ? 0 : $this->id($value);
+	}
+
+	public function performancePosition(array $row): array {
+		return ['position' => [
+			'version' => (int)$row['live_version'],
+			'itemId' => (int)$row['live_until'] > time() && (int)$row['live_item_id'] > 0 ? (int)$row['live_item_id'] : null,
+		]];
+	}
+
 	private function encodeTransposition(mixed $value): ?string {
 		if ($value === null) { return null; }
 		if (!is_array($value) || array_diff(array_keys($value), ['semitones', 'accidentals', 'notation'])

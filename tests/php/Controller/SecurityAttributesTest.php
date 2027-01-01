@@ -20,9 +20,11 @@ use ReflectionMethod;
 /** Guard against accidentally opening routes while extending the app. HTTP tests verify enforcement. */
 final class SecurityAttributesTest extends TestCase {
 	public function testPublicShareWritesKeepCsrfAndManagementRequiresLogin(): void {
-		$method = new ReflectionMethod(\OCA\Songbook\Controller\PublicSetlistController::class, 'update');
-		self::assertCount(1, $method->getAttributes(PublicPage::class));
-		self::assertEmpty($method->getAttributes(NoCSRFRequired::class));
+		foreach (['update', 'position'] as $name) {
+			$method = new ReflectionMethod(\OCA\Songbook\Controller\PublicSetlistController::class, $name);
+			self::assertCount(1, $method->getAttributes(PublicPage::class));
+			self::assertEmpty($method->getAttributes(NoCSRFRequired::class));
+		}
 		foreach (['index', 'create', 'delete'] as $name) {
 			$method = new ReflectionMethod(\OCA\Songbook\Controller\SetlistShareController::class, $name);
 			self::assertEmpty($method->getAttributes(PublicPage::class));
@@ -33,7 +35,7 @@ final class SecurityAttributesTest extends TestCase {
 		$class = new ReflectionClass(SetlistController::class);
 		self::assertEmpty($class->getAttributes(PublicPage::class));
 		self::assertEmpty($class->getAttributes(NoCSRFRequired::class));
-		foreach (['index', 'show', 'create', 'update', 'items', 'delete'] as $name) {
+		foreach (['index', 'show', 'create', 'update', 'items', 'position', 'delete'] as $name) {
 			$method = $class->getMethod($name);
 			self::assertEmpty($method->getAttributes(PublicPage::class));
 			self::assertEmpty($method->getAttributes(NoCSRFRequired::class));

@@ -2,7 +2,7 @@
 
 Mit Songbook verwaltet eine Band ihre ChordPro-Lieder in einem gemeinsamen Nextcloud-Ordner. Mitglieder können Lieder bearbeiten, Akkorde für die eigene Ansicht transponieren und Setlisten mit Notizen für den Auftritt zusammenstellen. Liedtexte bleiben als Dateien in Nextcloud. Für den Zugriff gelten die aktuellen Ordner- und Dateirechte.
 
-Songbook 0.5.5 unterstützt Nextcloud 35 und PHP 8.3–8.5. Der Quellcode steht unter [AGPL-3.0-or-later](LICENSE).
+Songbook 0.5.6 unterstützt Nextcloud 35 und PHP 8.3–8.5. Der Quellcode steht unter [AGPL-3.0-or-later](LICENSE).
 
 ## Songbook verwenden
 
@@ -16,27 +16,18 @@ Ein **Ansichtslink** öffnet die gespeicherte Setliste und ihre Liedblätter ohn
 
 ## Lokal entwickeln
 
-Im Projektverzeichnis werden Docker mit Compose und für die Integrationstests Python 3 benötigt. Die Testinstanz verwendet ein eigenes Volume. In der Standardkonfiguration sind ihre Ports nur auf diesem Rechner erreichbar.
+`songbook-home` enthält den Quellcode, die Build-Werkzeuge und die Compose-Konfiguration der lokalen Instanz. Der Build benötigt Docker mit Compose und Python 3.
 
-1. `cp .env.example .env` ausführen und in `.env` ein eigenes `NEXTCLOUD_ADMIN_PASSWORD` setzen.
-2. Abhängigkeiten installieren, Frontend bauen und einmalig das lokale TLS-Zertifikat erzeugen:
-
-   ```sh
-   docker compose run --rm node ci
-   docker compose run --rm node run build
-   docker compose run --rm composer install --no-interaction --prefer-dist
-   sh scripts/create-local-tls.sh
-   ```
-
-3. Nextcloud starten und Songbook aktivieren:
+1. Bei einer Neuinstallation `.env.example` nach `.env` kopieren, die Passwörter setzen und mit `sh scripts/create-local-tls.sh` ein lokales TLS-Zertifikat erzeugen.
+2. Abhängigkeiten installieren. Den Installationsschritt nach Änderungen an den Lockdateien wiederholen.
 
    ```sh
-   docker compose up -d --wait nextcloud
-   docker compose exec -u www-data nextcloud php occ app:enable songbook
-   docker compose restart nextcloud
+   docker compose run --rm --no-deps node ci
+   docker compose run --rm --no-deps composer install --no-interaction --prefer-dist
    ```
 
-4. [Songbook öffnen](https://localhost:8443/index.php/apps/songbook/). Für die lokale HTTPS-Verbindung das selbst erzeugte öffentliche Zertifikat aus `.tls/localhost.crt` auf dem Testgerät als vertrauenswürdig einrichten. Der private Schlüssel verbleibt auf dem Entwicklungsrechner.
+3. `sh scripts/build-home.sh` baut das Frontend aus diesem Checkout, paketiert die App und baut das Docker-Image. Für die Erstinstallation anschließend `docker compose up -d --wait` und `docker compose exec -u www-data nextcloud php occ app:enable songbook` ausführen.
+4. [Songbook öffnen](https://localhost:8443/index.php/apps/songbook/).
 
 ## Tests und Paketbau
 
@@ -52,6 +43,8 @@ docker compose run --rm composer audit
 Die HTTP-Tests erzeugen und löschen Testkonten. Die folgenden Befehle auf einer entbehrlichen lokalen Nextcloud-35-Instanz mit aktiviertem Songbook ausführen:
 
 ```sh
+export SONGBOOK_TEST_URL=https://localhost:8443
+export SSL_CERT_FILE="$PWD/.tls/localhost.crt"
 python3 tests/integration/test_http.py
 python3 tests/integration/test_library.py
 python3 tests/integration/test_setlists.py

@@ -5,7 +5,7 @@ import { generateOcsUrl } from '@nextcloud/router'
 export interface Library { id: number; name: string; folderId: number; canImport: boolean }
 export interface Folder { id: number; name: string; path: string }
 export interface FolderListing { folder: Folder; folders: Folder[] }
-export interface Song { id: number; fileId: number; filename: string; title: string; artist: string; key: string; version: string }
+export interface Song { id: number; fileId: number; filename: string; title: string; artist: string; key: string; capo?: number; version: string }
 export interface SongContent extends Song { content: string; revision: string; canEdit: boolean }
 export interface SongListing { songs: Song[]; warnings: string[] }
 export type SongSort = 'title' | 'artist' | 'key'
@@ -28,6 +28,7 @@ function isFolder(value: unknown): value is Folder {
 }
 export function isSong(value: unknown): value is Song {
   return object(value) && positiveId(value.id) && positiveId(value.fileId)
+    && (value.capo === undefined || Number.isInteger(value.capo) && Number(value.capo) >= 0 && Number(value.capo) <= 24)
     && ['filename', 'title', 'artist', 'key', 'version'].every(key => typeof value[key] === 'string')
 }
 export function songListing(value: unknown): value is SongListing {

@@ -35,13 +35,18 @@ class SetlistStore {
 		return $this->rows('songbook_setlists', 'library_id', $libraryId);
 	}
 
-	public function snapshot(int $id): array {
+	public function snapshot(int $id, ?int $afterRevision = null): array {
 		// One statement observes parent revision and ordered items from the same
 		// committed state, without platform-specific SELECT FOR UPDATE support.
 		$q = $this->db->getQueryBuilder();
+		// During polling keep the parent for authorization, but skip all unchanged items.
+		$join = $q->expr()->eq('s.id', 'i.setlist_id');
+		if ($afterRevision !== null) {
+			$join = $q->expr()->andX($join, $q->expr()->neq('s.revision', $q->createNamedParameter($afterRevision, IQueryBuilder::PARAM_INT)));
+		}
 		$q->select('s.*')->selectAlias('i.id', 'item_id')->addSelect('i.song_id', 'i.position', 'i.notes', 'i.transposition')
 			->from('songbook_setlists', 's')
-			->leftJoin('s', 'songbook_setlist_items', 'i', $q->expr()->eq('s.id', 'i.setlist_id'))
+			->leftJoin('s', 'songbook_setlist_items', 'i', $join)
 			->where($q->expr()->eq('s.id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
 			->orderBy('i.position');
 		$result = $q->executeQuery();
@@ -56,6 +61,34 @@ class SetlistStore {
 		}
 		unset($row['item_id'], $row['song_id'], $row['position'], $row['notes'], $row['transposition']);
 		return ['row' => $row, 'items' => $items];
+	}
+
+	/** A performance has its own counter. Turning a page must never invalidate a setlist draft. */
+	public function setPosition(array $snapshot, int $itemId, ?int $version): array {
+		$row = $snapshot['row'];
+		$current = (int)$row['live_version'];
+		// Only an explicit start may take over. Late changes or releases from an old leader lose.
+		if ($version !== null && $version !== $current) {
+			throw new ApiException('Ein anderes Gerät hat die Leitung übernommen.', 409);
+		}
+		if ($itemId === 0 && $version === null) {
+			throw new ApiException('Zum Beenden ist die aktuelle Version erforderlich.', 400);
+		}
+		if ($itemId !== 0 && !in_array($itemId, array_map('intval', array_column($snapshot['items'], 'id')), true)) {
+			throw new ApiException('Die Position ist in dieser Setliste nicht verfügbar.', 400);
+		}
+		$q = $this->db->getQueryBuilder();
+		$q->update('songbook_setlists')
+			->set('live_item_id', $q->createNamedParameter($itemId, IQueryBuilder::PARAM_INT))
+			->set('live_until', $q->createNamedParameter($itemId === 0 ? 0 : time() + 90, IQueryBuilder::PARAM_INT))
+			->set('live_version', $q->createNamedParameter($current + 1, IQueryBuilder::PARAM_INT))
+			->where($q->expr()->eq('id', $q->createNamedParameter((int)$row['id'], IQueryBuilder::PARAM_INT)))
+			->andWhere($q->expr()->eq('revision', $q->createNamedParameter((int)$row['revision'], IQueryBuilder::PARAM_INT)))
+			->andWhere($q->expr()->eq('live_version', $q->createNamedParameter($current, IQueryBuilder::PARAM_INT)));
+		if ($q->executeStatement() !== 1) {
+			throw new ApiException('Die Setliste oder die Leitung hat sich geändert.', 409);
+		}
+		return ['version' => $current + 1];
 	}
 
 	private function insert(string $table, array $values): int {
@@ -94,6 +127,16 @@ class SetlistStore {
 				$this->deleteRows('songbook_setlist_shares', 'setlist_id', $id);
 				$this->deleteRows('songbook_setlists', 'id', $id);
 			} elseif ($items !== null) {
+				// Stop pointing at a removed occurrence without affecting a concurrent reorder.
+				$kept = array_values(array_filter(array_column($items, 'id')));
+				$clear = $this->db->getQueryBuilder();
+				$clear->update('songbook_setlists')->set('live_item_id', $clear->createNamedParameter(0, IQueryBuilder::PARAM_INT))
+					->where($clear->expr()->eq('id', $clear->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+					->andWhere($clear->expr()->gt('live_item_id', $clear->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
+				if ($kept) {
+					$clear->andWhere($clear->expr()->notIn('live_item_id', $clear->createNamedParameter($kept, IQueryBuilder::PARAM_INT_ARRAY)));
+				}
+				$clear->executeStatement();
 				foreach ($items as $position => $item) {
 					$values = ['setlist_id' => $id, 'song_id' => $item['song_id'], 'position' => $position, 'notes' => $item['notes']];
 					if ($item['id'] !== null) { $values['id'] = $item['id']; }

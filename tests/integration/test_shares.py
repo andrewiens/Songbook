@@ -61,6 +61,100 @@ class SetlistShareHttpTest(LibraryFixture):
             body = response.read()
             return response.status, json.loads(body) if 'application/json' in response.headers.get('Content-Type', '') else {}, response.headers
 
+    def test_performance_position_across_members_and_guests(self):
+        current, _ = self.fixture('position')
+        second, _ = self.fixture('different-list')
+        first_id, next_id = [item['id'] for item in current['items']]
+        read, _ = self.link(current)
+        edit, _ = self.link(current, 'edit')
+        guest = self.guest(edit)
+        url = '/setlists/' + str(current['id'])
+        query = '?afterRevision=' + str(current['revision'])
+
+        def member_write(data, credentials=None):
+            return api(url + '/position', credentials or self.editor, method='PUT', data=data)
+
+        def refresh():
+            status, data, _ = self.public(read, '/setlist' + query)
+            self.assertEqual(status, 200)
+            self.assertIsNone(data['setlist'])
+            return data['position']
+
+        self.assertIsNone(refresh()['itemId'])
+        start = {'itemId': first_id}
+        self.assertIn(member_write(start, self.reader)[0], (403, 404))
+        self.assertIn(member_write(start, self.outsider)[0], (403, 404))
+        self.assertEqual(self.public(read, '/position', start, self.guest(read))[0], 403)
+        self.assertIn(self.public(edit, '/position', start)[0], (403, 412))
+        self.assertEqual(member_write({'itemId': second['items'][0]['id']})[0], 400)
+        self.assertEqual(member_write({'itemId': 0})[0], 400)
+        version = success(member_write(start))['version']
+        self.assertEqual(refresh(), {'itemId': first_id, 'version': version})
+        version = success(member_write({'itemId': next_id, 'version': version}))['version']
+        self.assertEqual(refresh(), {'itemId': next_id, 'version': version})
+        self.assertEqual(self.read(current['id']), current)
+
+        # A new leader supersedes the first one, including delayed requests to stop.
+        status, result, _ = self.public(edit, '/position', start, guest)
+        self.assertEqual(status, 200)
+        for item_id in (next_id, 0):
+            self.assertEqual(member_write({'itemId': item_id, 'version': version})[0], 409)
+        self.assertEqual(success(api(url + query, self.reader))['position'], {'itemId': first_id, 'version': result['version']})
+        changed = self.update(current, list(reversed(self.inputs(current['items']))))
+        query = '?afterRevision=' + str(changed['revision'])
+        self.assertEqual(refresh()['itemId'], first_id)
+        changed = self.update(changed, self.inputs(changed['items'][:1]))
+        query = '?afterRevision=' + str(changed['revision'])
+        self.assertIsNone(refresh()['itemId'])
+        status, result, _ = self.public(edit, '/position', {'itemId': next_id, 'version': result['version']}, guest)
+        self.assertEqual(status, 200)
+        self.assertEqual(refresh()['itemId'], next_id)
+        self.assertEqual(self.public(edit, '/position', {'itemId': 0, 'version': result['version']}, guest)[0], 200)
+        self.assertIsNone(refresh()['itemId'])
+
+    def test_revision_refresh_between_band_member_and_public_links(self):
+        current, song = self.fixture('sync')
+        extra = self.import_song('sync-capo.cho', '{title: Sync}\n{key: G}\n{capo: 2}\n[G]Test')
+        read, _ = self.link(current)
+        edit, _ = self.link(current, 'edit')
+        guest = self.guest(edit)
+        url = '/setlists/' + str(current['id'])
+
+        def member_refresh(revision):
+            return success(api(url + '?afterRevision=' + str(revision), self.editor))['setlist']
+
+        def guest_refresh(revision):
+            status, data, _ = self.public(read, '/setlist?afterRevision=' + str(revision))
+            self.assertEqual(status, 200)
+            return data['setlist']
+
+        revision = current['revision']
+        self.assertIsNone(member_refresh(revision))
+        self.assertIsNone(guest_refresh(revision))
+        items = self.inputs(current['items']) + [{'songId': extra['id'], 'notes': ''}]
+        status, data, _ = self.public(edit, guest=guest, data={
+            'name': current['name'], 'revision': revision, 'items': items,
+        })
+        self.assertEqual(status, 200)
+        added = member_refresh(revision)
+        self.assertEqual(added['items'], data['setlist']['items'])
+        self.assertEqual(added['items'][2]['song']['capo'], 2)
+        self.assertEqual(guest_refresh(revision)['items'], added['items'])
+
+        items = self.inputs(added['items'])
+        shift = {'semitones': 2, 'notation': 'international', 'accidentals': 'auto'}
+        items[1]['transposition'] = shift
+        changed = self.update(added, items, credentials=self.editor)
+        viewed = guest_refresh(added['revision'])
+        self.assertFalse(viewed['canEdit'])
+        self.assertEqual(viewed['items'], changed['items'])
+        self.assertNotIn('transposition', viewed['items'][0])
+        self.assertEqual(viewed['items'][1]['transposition'], shift)
+        self.assertIsNone(guest_refresh(changed['revision']))
+        self.assertIsNone(member_refresh(changed['revision']))
+        self.assertIn(api(url + '?afterRevision=' + str(changed['revision']), self.outsider)[0], (403, 404))
+        self.assertEqual(success(api('/songs/' + str(song['id']), self.owner))['song']['content'], song['content'])
+
     def test_anonymous_read_and_song_scope(self):
         current, song = self.fixture('read')
         private = self.import_song('not-in-shared-list.cho')

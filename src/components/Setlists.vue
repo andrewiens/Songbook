@@ -8,28 +8,30 @@ import { originalTransposition } from '../chordpro/transpose'
 import SetlistSongPicker from './SetlistSongPicker.vue'
 import PerformanceView from './PerformanceView.vue'
 import SetlistShareDialog from './SetlistShareDialog.vue'
-import { openSharedSetlist, openSharedSong, saveSharedSetlist } from '../services/shareApi'
+import { openSharedSetlist, openSharedSong } from '../services/shareApi'
 import { LibraryApiError, openSong, type Library, type Song, type SongContent } from '../services/libraryApi'
-import { createSetlist, deleteSetlist, listSetlists, openSetlist, saveSetlist, type ItemInput, type Setlist, type SetlistSummary } from '../services/setlistApi'
+import { createSetlist, deleteSetlist, listSetlists, openSetlist, type SetlistItem, type Setlist, type SetlistSummary } from '../services/setlistApi'
 import { mayLeaveEditor, savingSong, unsavedChanges } from '../state/editor'
 import { useSetlistDrag } from '../composables/useSetlistDrag'
+import { useSetlistAdditions } from '../composables/useSetlistAdditions'
 import { useSetlistRefresh } from '../composables/useSetlistRefresh'
+import { itemInput, mergeDraft, positionKey, saveLiveChange, saveRevision, type LiveChange } from '../services/setlistSync'
 
-interface DraftItem extends ItemInput { clientKey: number; song: Song | null }
 const props = defineProps<{ library?: Library; publicToken?: string }>()
 const lists = ref<SetlistSummary[]>([])
 const canCreate = ref(false)
 const selected = ref<Setlist>()
 const name = ref('')
 const newName = ref('')
-const items = ref<DraftItem[]>([])
-const baseline = ref('')
+const items = ref<SetlistItem[]>([])
+const conflict = ref(false)
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const confirmDelete = ref(false)
 const performing = ref(false)
+const { addNotice, announceAdditions } = useSetlistAdditions(() => performing.value ? undefined : selected.value)
 const sharing = ref(false)
 const sorting = ref(false)
 const editingKey = ref<number>()
@@ -42,27 +44,23 @@ const capoFrets = ref<Partial<Record<number, number>>>({})
 const previewPanel = ref<HTMLElement>()
 const previewLoading = ref(false)
 const previewError = ref('')
-let sequence = 0
 const itemList = ref<HTMLOListElement>()
 let request: AbortController | undefined
 let previewRequest: AbortController | undefined
-const inputItems = computed(() => items.value.map(({ id, songId, notes, transposition }) => ({
-  ...(id === undefined ? {} : { id }),
-  songId,
-  notes,
-  ...(transposition ? { transposition } : {}),
-})))
-const serialized = computed(() => JSON.stringify({ name: name.value, items: inputItems.value }))
-const dirty = computed(() => selected.value !== undefined && serialized.value !== baseline.value)
+const dirty = computed(() => {
+  const saved = selected.value
+  return !!saved && (conflict.value || name.value !== saved.name || items.value.length !== saved.items.length
+    || items.value.some((item, index) => item.id !== saved.items[index]?.id || item.notes !== saved.items[index]?.notes))
+})
 const editable = computed(() => Boolean(selected.value?.canEdit) && !busy.value && !loading.value)
-const activeIndex = computed(() => items.value.findIndex(item => item.clientKey === activeKey.value))
+const activeIndex = computed(() => items.value.findIndex(item => item.id === activeKey.value))
 const activeItem = computed(() => items.value[activeIndex.value])
 const { drag, startDrag, dragOver, finishDrag, cancelDrag } = useSetlistDrag(
   () => itemList.value,
   () => sorting.value && editable.value && items.value.length > 1,
-  (from, to) => move(items.value.findIndex(item => item.clientKey === from), items.value.findIndex(item => item.clientKey === to)),
+  (from, to) => move(items.value.findIndex(item => item.id === from), items.value.findIndex(item => item.id === to)),
 )
-watch(dirty, value => { unsavedChanges.value = value; if (value && notice.value === 'Setliste gespeichert.') notice.value = '' }, { flush: 'sync' })
+watch(dirty, value => { unsavedChanges.value = value; if (value) notice.value = '' }, { flush: 'sync' })
 watch(busy, value => { savingSong.value = value }, { flush: 'sync' })
 
 function failure(cause: unknown): string {
@@ -79,21 +77,26 @@ function startPerformance(): void {
   if (busy.value || dirty.value || !selected.value || !items.value.length) return
   performing.value = true
 }
-function accept(setlist: Setlist, keepPreview = false): void {
-  const previousKeys = new Map(selected.value?.id === setlist.id ? items.value.map(item => [item.id, item.clientKey]) : [])
-  if (!keepPreview || !setlist.items.some(item => previousKeys.get(item.id) === activeKey.value)) stopPreview()
+function accept(setlist: Setlist): void {
+  if (selected.value?.id !== setlist.id) { stopPreview(); capoFrets.value = {} }
   sorting.value = false; editingKey.value = undefined; cancelDrag()
+  conflict.value = false
   selected.value = setlist; name.value = setlist.name
-  items.value = setlist.items.map(({ id, songId, notes, song, transposition }) => ({
-    id, songId, notes, song, transposition,
-    clientKey: previousKeys.get(id) ?? ++sequence,
-  }))
-  baseline.value = serialized.value
-  unsavedChanges.value = false
+  items.value = setlist.items.map(item => ({ ...item }))
+  if (!activeItem.value) stopPreview()
+}
+function synchronize(next: Setlist, localAppend = false): void {
+  if (!selected.value || selected.value.id !== next.id || next.revision < selected.value.revision) return
+  announceAdditions(next, { localAppend })
+  const draft = mergeDraft(selected.value, { name: name.value, items: items.value }, next)
+  if (draft.conflict) conflict.value = true
+  selected.value = next; name.value = draft.name; items.value = draft.items
+  if (!activeItem.value) stopPreview()
+  if (!items.value.some(item => item.id === editingKey.value)) editingKey.value = undefined
 }
 useSetlistRefresh(
-  () => activeItem.value && !performing.value && !dirty.value && !busy.value && !loading.value && !drag.value ? selected.value : undefined,
-  result => accept(result, true),
+  () => !performing.value && !busy.value && !loading.value && !drag.value && !confirmDelete.value ? selected.value : undefined,
+  synchronize,
   () => props.publicToken,
 )
 async function loadLists(): Promise<void> {
@@ -134,11 +137,10 @@ async function create(): Promise<void> {
   finally { busy.value = false }
 }
 async function save(): Promise<void> {
-  if (!selected.value || !editable.value || !dirty.value) return
+  if (!selected.value || !editable.value || !dirty.value || conflict.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    accept(props.publicToken ? await saveSharedSetlist(props.publicToken, selected.value.revision, name.value, inputItems.value)
-      : await saveSetlist(selected.value.id, selected.value.revision, name.value, inputItems.value))
+    accept(await saveRevision(selected.value, props.publicToken, name.value, items.value.map(itemInput)))
     notice.value = 'Setliste gespeichert.'
   }
   catch (cause) { error.value = failure(cause) }
@@ -154,9 +156,21 @@ async function removeSetlist(): Promise<void> {
   } catch (cause) { error.value = failure(cause) }
   finally { busy.value = false }
 }
+async function saveChange(change: LiveChange, message: string): Promise<void> {
+  if (!selected.value || !editable.value || conflict.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    synchronize(await saveLiveChange(selected.value, props.publicToken, change), 'songId' in change)
+    notice.value = message
+  } catch (cause) {
+    error.value = cause instanceof LibraryApiError && cause.status === 409
+      ? 'Die Setliste wurde inzwischen geändert. Prüfe den aktuellen Stand und wiederhole deine Änderung bei Bedarf.'
+      : 'Die Änderung konnte nicht bestätigt werden. ' + failure(cause)
+  } finally { busy.value = false }
+}
 function add(song: Song): void {
-  if (!editable.value || items.value.length >= 200) return
-  items.value.push({ songId: song.id, notes: '', song, clientKey: ++sequence }); notice.value = 'Lied hinzugefügt. Bitte speichern.'
+  if (items.value.length >= 200) return
+  void saveChange({ songId: song.id }, `„${song.title}“ hinzugefügt und gespeichert.`)
 }
 function toggleSorting(): void {
   if (!editable.value || (!sorting.value && items.value.length < 2)) return
@@ -175,8 +189,8 @@ function move(from: number, to: number): void {
 }
 function remove(index: number): void {
   if (!editable.value) return
-  if (items.value[index]?.clientKey === activeKey.value) stopPreview()
-  if (items.value[index]?.clientKey === editingKey.value) editingKey.value = undefined
+  if (items.value[index]?.id === activeKey.value) stopPreview()
+  if (items.value[index]?.id === editingKey.value) editingKey.value = undefined
   items.value.splice(index, 1)
 }
 async function showSong(index: number): Promise<void> {
@@ -184,13 +198,12 @@ async function showSong(index: number): Promise<void> {
   if (!item) return
   previewRequest?.abort()
   const current = previewRequest = new AbortController()
-  activeKey.value = item.clientKey; preview.value = undefined; previewError.value = ''; previewLoading.value = true
+  activeKey.value = item.id; preview.value = undefined; previewError.value = ''; previewLoading.value = true
   await nextTick()
   if (current.signal.aborted) return
   previewPanel.value?.scrollIntoView?.({ block: 'start' })
   try {
     if (!item.song) { previewError.value = 'Dieses Lied ist nicht mehr verfügbar. Lade die Setliste neu, wenn die Datei wiederhergestellt wurde.'; return }
-    if (props.publicToken && !selected.value?.items.some(saved => saved.songId === item.songId)) { previewError.value = 'Speichere die Setliste, um das hinzugefügte Lied zu öffnen.'; return }
     const song = props.publicToken ? await openSharedSong(props.publicToken, item.songId, current.signal) : await openSong(item.songId, current.signal)
     if (!current.signal.aborted) preview.value = song
   } catch { if (!current.signal.aborted) previewError.value = 'Das Lied kann momentan nicht geöffnet werden. Prüfe die Datei und deine Berechtigung.' }
@@ -212,11 +225,11 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
     :aria-busy="loading || busy"
   >
     <p
-      v-if="error"
+      v-if="error || conflict"
       class="songbook-error"
       role="alert"
     >
-      {{ error }}
+      {{ conflict ? 'Eine andere Person hat dieselbe Stelle geändert. Sichere deinen Entwurf und wähle „Aktuellen Stand laden“, bevor du weiter speicherst.' : error }}
     </p>
     <p
       class="songbook-muted"
@@ -287,6 +300,15 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
       </ul>
     </template>
     <template v-else>
+      <div
+        v-if="!performing"
+        class="songbook-setlist-toast"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        <span v-if="addNotice">{{ addNotice }}</span>
+      </div>
       <p
         v-if="publicToken"
         class="songbook-muted"
@@ -323,7 +345,7 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
         <NcButton
           v-if="selected.canEdit"
           variant="primary"
-          :disabled="!editable || !dirty || !name.trim()"
+          :disabled="!editable || conflict || !dirty || !name.trim()"
           @click="save"
         >
           Setliste speichern
@@ -352,7 +374,7 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
         :setlist-id="selected.id"
         :start-item-id="activeItem?.id"
         :public-token="publicToken"
-        @updated="accept"
+        @updated="synchronize"
         @close="performing = false"
       />
       <label
@@ -373,6 +395,12 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
       </h2>
       <p class="songbook-muted">
         {{ items.length }} / 200 Einträge · {{ dirty ? 'Ungespeicherte Änderungen' : selected.canEdit ? 'Gemeinsam bearbeitbar' : 'Leseansicht' }}
+      </p>
+      <p
+        v-if="selected.canEdit"
+        class="songbook-muted"
+      >
+        Neue Lieder und Tonarten werden sofort gespeichert. Für alle anderen Änderungen wähle „Setliste speichern“.
       </p>
       <div class="songbook-setlist-layout">
         <div>
@@ -407,10 +435,10 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
           >
             <li
               v-for="(item, index) in items"
-              :key="item.clientKey"
+              :key="item.id"
               class="songbook-setlist-item"
-              :class="{ 'songbook-setlist-active': item.clientKey === activeKey, 'songbook-drop-target': drag?.moved && drag.target === item.clientKey, 'songbook-dragging': drag?.moved && drag.key === item.clientKey }"
-              :data-setlist-key="item.clientKey"
+              :class="{ 'songbook-setlist-active': item.id === activeKey, 'songbook-drop-target': drag?.moved && drag.target === item.id, 'songbook-dragging': drag?.moved && drag.key === item.id }"
+              :data-setlist-key="item.id"
             >
               <div class="songbook-setlist-row">
                 <button
@@ -419,7 +447,7 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
                   :disabled="!editable"
                   :aria-label="`Position ${index + 1} ziehen`"
                   title="Zum Sortieren ziehen"
-                  @pointerdown.prevent="startDrag($event, item.clientKey)"
+                  @pointerdown.prevent="startDrag($event, item.id)"
                   @pointermove="dragOver"
                   @pointerup="finishDrag"
                   @pointercancel="cancelDrag"
@@ -430,13 +458,13 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
                 </button>
                 <button
                   class="songbook-setlist-title"
-                  :aria-pressed="item.clientKey === activeKey"
+                  :aria-pressed="item.id === activeKey"
                   @click="showSong(index)"
                 >
                   <span class="songbook-setlist-number">{{ index + 1 }}.</span>
                   <span class="songbook-setlist-song-info">
                     <strong>{{ item.song?.title || 'Lied nicht verfügbar' }}</strong>
-                    <small v-if="item.song">{{ [item.song.artist, item.song.key].filter(Boolean).join(' · ') }}</small>
+                    <small v-if="item.song">{{ [item.song.artist, positionKey(item)].filter(Boolean).join(' · ') }}</small>
                     <span
                       v-if="item.notes"
                       class="songbook-setlist-note-preview"
@@ -449,25 +477,25 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
                   variant="tertiary"
                   :disabled="!editable"
                   :aria-label="`Position ${index + 1} bearbeiten`"
-                  :aria-expanded="editingKey === item.clientKey"
-                  :aria-controls="`setlist-item-editor-${item.clientKey}`"
+                  :aria-expanded="editingKey === item.id"
+                  :aria-controls="`setlist-item-editor-${item.id}`"
                   title="Notiz bearbeiten oder Eintrag entfernen"
-                  @click="toggleItemEditor(item.clientKey)"
+                  @click="toggleItemEditor(item.id)"
                 >
                   ⋯
                 </NcButton>
               </div>
               <div
-                v-if="selected.canEdit && editingKey === item.clientKey"
-                :id="`setlist-item-editor-${item.clientKey}`"
+                v-if="selected.canEdit && editingKey === item.id"
+                :id="`setlist-item-editor-${item.id}`"
                 class="songbook-setlist-item-editor"
               >
                 <label
                   class="songbook-field"
-                  :for="`setlist-note-${item.clientKey}`"
+                  :for="`setlist-note-${item.id}`"
                 >Notiz zu Position {{ index + 1 }}
                   <textarea
-                    :id="`setlist-note-${item.clientKey}`"
+                    :id="`setlist-note-${item.id}`"
                     v-model="item.notes"
                     maxlength="1000"
                     rows="2"
@@ -487,7 +515,7 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
           </ol>
           <NcButton
             v-if="selected.canEdit"
-            :disabled="!editable || items.length >= 200"
+            :disabled="!editable || conflict || items.length >= 200"
             @click="focusPicker"
           >
             + Lieder hinzufügen
@@ -503,7 +531,7 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
             :key="selected.id"
             :library-id="selected.libraryId"
             :public-token="publicToken"
-            :disabled="!editable || items.length >= 200"
+            :disabled="!editable || conflict || items.length >= 200"
             search-id="setlist-search"
             @add="add"
           />
@@ -534,7 +562,7 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
           </NcButton>
           <NcButton
             v-if="selected.canEdit"
-            :disabled="!editable || items.length >= 200"
+            :disabled="!editable || conflict || items.length >= 200"
             @click="focusPicker"
           >
             + Lieder hinzufügen
@@ -564,15 +592,15 @@ onBeforeUnmount(() => { request?.abort(); previewRequest?.abort(); unsavedChange
         </p>
         <SongSheet
           v-else-if="preview"
-          v-model:capo-fret="capoFrets[activeItem.clientKey]"
+          v-model:capo-fret="capoFrets[activeItem.id]"
           :song-id="preview.id"
           :transposition="activeItem.transposition ?? defaultTransposition"
           :hide-transposition="!selected.canEdit"
-          :transposition-disabled="!editable"
+          :transposition-disabled="!editable || conflict"
           capo-enabled
           :content="preview.content"
           :filename="preview.filename"
-          @update:transposition="activeItem.transposition = $event"
+          @update:transposition="saveChange({ id: activeItem.id, transposition: $event }, 'Transposition gespeichert.')"
         />
       </section>
       <NcDialog

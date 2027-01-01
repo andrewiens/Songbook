@@ -2,6 +2,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
@@ -11,6 +12,18 @@ export default defineConfig({
   plugins: [vue(), {
     name: 'install-nextcloud-assets',
     generateBundle(_options, bundle) {
+      const offlinePage = readFileSync(new URL('./src/offline/index.html', import.meta.url), 'utf8')
+      const offlineWorker = readFileSync(new URL('./src/offline/worker.js', import.meta.url), 'utf8')
+      const offlineVersion = createHash('sha256').update(offlinePage).update(offlineWorker)
+      for (const entry of Object.values(bundle)) {
+        offlineVersion.update(entry.type === 'chunk' ? entry.code : entry.source)
+      }
+      this.emitFile({ type: 'asset', fileName: 'offline/index.html', source: offlinePage })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'offline/worker.js',
+        source: offlineWorker.replace('__SONGBOOK_OFFLINE_BUILD__', offlineVersion.digest('hex')),
+      })
       const packages = new Map<string, string>()
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== 'chunk') continue
@@ -52,7 +65,7 @@ export default defineConfig({
       })
     },
     writeBundle() {
-      for (const directory of ['js', 'css', 'img/build']) {
+      for (const directory of ['js', 'css', 'img/build', 'offline']) {
         const source = fileURLToPath(new URL(`./.build/${directory}`, import.meta.url))
         const destination = fileURLToPath(new URL(`./${directory}`, import.meta.url))
         if (existsSync(source)) {

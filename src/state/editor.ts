@@ -4,6 +4,7 @@ import { ref } from 'vue'
 export const unsavedChanges = ref(false)
 export const savingSong = ref(false)
 export const leaveRequested = ref(false)
+export const draftGuardContainer = ref<string>()
 let settleLeave: ((value: boolean) => void) | undefined
 export async function mayLeaveEditor(): Promise<boolean> {
   if (savingSong.value) return false

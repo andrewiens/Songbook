@@ -2,7 +2,7 @@
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { LibraryApiError, requestOcs, songContent, songListing, type SongContent, type SongListing } from './libraryApi'
-import { detail, refreshedDetail, type ItemInput, type Setlist } from './setlistApi'
+import { detail, positionResult, refreshedDetail, type ItemInput, type Setlist, type SetlistRefresh } from './setlistApi'
 
 export interface SetlistShare { id: number; permission: 'read' | 'edit'; createdAt: number; expiresAt: number }
 export interface ShareListing { shares: SetlistShare[]; canEdit: boolean; canCreate: boolean; maxDays: number }
@@ -39,8 +39,11 @@ async function publicRequest<T>(token: string, path: string, validate: (value: u
 export async function openSharedSetlist(token: string, signal?: AbortSignal): Promise<Setlist> {
   return (await publicRequest(token, 'setlist', detail, signal)).setlist
 }
-export async function refreshSharedSetlist(token: string, afterRevision: number, signal: AbortSignal): Promise<Setlist | null> {
-  return (await publicRequest(token, 'setlist', refreshedDetail, signal, undefined, { afterRevision })).setlist
+export function refreshSharedSetlist(token: string, afterRevision: number, signal: AbortSignal): Promise<SetlistRefresh> {
+  return publicRequest(token, 'setlist', refreshedDetail, signal, undefined, { afterRevision })
+}
+export async function sendSharedPosition(token: string, itemId: number, version?: number): Promise<number> {
+  return (await publicRequest(token, 'position', positionResult, undefined, { itemId, version })).version
 }
 export async function saveSharedSetlist(token: string, revision: number, name: string, items: ItemInput[]): Promise<Setlist> {
   return (await publicRequest(token, 'setlist', detail, undefined, { revision, name, items })).setlist

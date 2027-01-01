@@ -10,16 +10,23 @@ namespace OCA\Songbook\Tests\Controller;
 use OCA\Songbook\Controller\PageController;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\IRequest;
+use OCP\IUser;
+use OCP\IUserSession;
 use PHPUnit\Framework\TestCase;
 
 final class PageControllerTest extends TestCase {
 	public function testRendersTheAppInsideNextcloudsAuthenticatedUserLayout(): void {
-		$response = (new PageController($this->createMock(IRequest::class)))->index();
+		$user = $this->createMock(IUser::class);
+		$user->method('getUID')->willReturn('performer');
+		$session = $this->createMock(IUserSession::class);
+		$session->method('getUser')->willReturn($user);
+		$response = (new PageController($this->createMock(IRequest::class), $session))->index();
 
 		self::assertSame(200, $response->getStatus());
 		self::assertSame('songbook', $response->getApp());
 		self::assertSame('main', $response->getTemplateName());
 		self::assertSame(TemplateResponse::RENDER_AS_USER, $response->getRenderAs());
-		self::assertSame([], $response->getParams());
+		self::assertSame(['user' => 'performer'], $response->getParams());
+		self::assertStringContainsString("worker-src 'self'", $response->getContentSecurityPolicy()->buildPolicy());
 	}
 }

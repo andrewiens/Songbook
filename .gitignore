@@ -2,6 +2,7 @@
 /vendor/
 /js/
 /css/
+/offline/
 /dist/
 /coverage/
 /.phpunit.cache/
@@ -29,3 +30,8 @@ __pycache__/
 /data/
 /backups/
 /private/
+
+# Local Songbook-Home build output
+/songbook.tar.gz
+/songbook.tar.gz.sha256
+/INSTALLATION.txt
